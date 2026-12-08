@@ -63,13 +63,28 @@ class ReportError(Exception):
 # ----------------------------------------------------------------------
 
 def read_version(path: Path = VERSION_FILE) -> str:
-    """Version X.Y.Z : premier mot du fichier VERSION (la date qui suit est ignorée)."""
+    """Version X.Y.Z : premier mot du fichier VERSION (H-08).
+
+    Format du fichier : « X.Y.Z AAAA-MM-JJTHH:MMZ », par exemple « 0.2.0 2026-12-08T14:40Z ».
+    Seul le numéro va dans le rapport (probe.version) : le schéma du contrat n'accepte
+    que X.Y.Z, sans suffixe ni date. Un numéro invalide bloque la collecte ; une date
+    absente ou mal formée est seulement signalée dans le journal (exigence du sujet :
+    identifiant + date/heure).
+    """
     try:
         words = path.read_text(encoding="utf-8").split()
     except OSError as error:
         raise ReportError(f"Fichier VERSION illisible : {path} ({error})") from None
     if not words or not VERSION_PATTERN.fullmatch(words[0]):
-        raise ReportError(f"{path} doit commencer par une version X.Y.Z (ex. 0.1.0)")
+        raise ReportError(f"{path} doit commencer par une version X.Y.Z (ex. 0.2.0)")
+
+    date = words[1] if len(words) > 1 else ""
+    try:
+        datetime.fromisoformat(date.replace("Z", "+00:00"))
+    except ValueError:
+        log_event(logging.WARNING, "version_date_invalid",
+                  "Date absente ou mal formée dans le fichier VERSION",
+                  version=words[0], date=date or None)
     return words[0]
 
 
@@ -167,6 +182,7 @@ def write_atomic(path: Path, data: bytes) -> None:
 def collect(config: Config) -> dict:
     """Une collecte complète. Renvoie un résumé : statut, fichier, empreinte, erreurs."""
     version = read_version()
+    log_event(logging.INFO, "collection_started", "Début de la collecte", version=version)
     scan = discover_hosts(config)
     log_event(logging.INFO if scan.status == "success" else logging.WARNING, "scan_finished",
               f"Découverte {scan.status} sur {scan.network}",
@@ -219,7 +235,6 @@ if __name__ == "__main__":
     setup_logging(configuration.logs_dir, configuration.probe_id,
                   secrets=(configuration.nester_token,))
     started = time.monotonic()
-    log_event(logging.INFO, "collection_started", "Début de la collecte")
 
     try:
         summary = collect(configuration)
