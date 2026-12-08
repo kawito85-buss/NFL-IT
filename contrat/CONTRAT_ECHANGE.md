@@ -1,11 +1,11 @@
-# Contrat d'échange Harvester → Nester — v1.0 (brouillon)
+# Contrat d'échange Harvester → Nester — v1.1 (brouillon)
 
 **Projet :** Seahawks Monitoring — MSPR TPRE552
 **Tâche :** T-10
 **Rédacteurs :** Anthony GIANNETTO (Harvester) · Kaïs PERIDY (Nester)
 **Statut :** brouillon à valider à deux — transport : **POST HTTPS** (Q3 : choix laissé libre par l'encadrant, voir section 3)
 
-Ce document est le **seul point de jonction** entre les deux composants. Tant qu'il est respecté, chacun peut développer sa partie sans attendre l'autre. Toute modification passe par une nouvelle version (`schema_version`) validée par les deux membres.
+Ce document est le **seul point de jonction** entre les deux composants. Tant qu'il est respecté, chacun peut développer sa partie sans attendre l'autre. Toute modification passe par une nouvelle version validée par les deux membres : `schema_version` change seulement si le **format du rapport** change ; une modification du seul **comportement** des composants change la version du document (voir l'historique en fin de document).
 
 ---
 
@@ -139,8 +139,8 @@ Corps de réponse toujours en JSON : `{"status": "...", "report_id": "...", "err
 | **201** | Rapport accepté et enregistré | Retire le rapport de la file d'attente |
 | **409** | Rapport déjà reçu (même `report_id`) | Le considère comme livré, le retire de la file |
 | **400** | JSON invalide, schéma non respecté ou empreinte incorrecte | Ne renvoie pas : journalise l'erreur, met le rapport de côté (`rejected/`) |
-| **401** | Token absent ou invalide | Ne renvoie pas : journalise l'erreur (secret à vérifier ou à renouveler) |
-| **403** | Le token ne correspond pas au `probe_id` | Ne renvoie pas : journalise l'erreur (erreur de configuration) |
+| **401** | Token absent ou invalide | **Arrête l'envoi et garde tous les rapports dans `outbox/`** : journalise l'erreur (secret à vérifier ou à renouveler). L'envoi reprend dès que le token est corrigé |
+| **403** | Le token ne correspond pas au `probe_id` | **Arrête l'envoi et garde tous les rapports dans `outbox/`** : journalise l'erreur (erreur de configuration) |
 | **413** | Rapport trop volumineux | Ne renvoie pas : journalise l'erreur |
 | **5xx**, délai dépassé, réseau coupé | Nester indisponible | **Garde le rapport en file d'attente** et le renvoie à la collecte suivante |
 
@@ -152,7 +152,9 @@ Le code **409** rend le renvoi sans risque : si le Nester a bien reçu un rappor
 
 - Les rapports non livrés restent dans `outbox/`.
 - À chaque collecte, le Harvester renvoie d'abord les rapports en attente, du plus ancien au plus récent.
-- Les rapports rejetés définitivement (400, 401, 403, 413) vont dans `rejected/` pour analyse.
+- Les rapports refusés **pour leur contenu** (400, 413) vont dans `rejected/` pour analyse ; l'envoi continue avec les suivants.
+- Sur 401 ou 403, l'erreur vient du token ou de la configuration et touche **tous** les rapports : l'envoi s'arrête et la file est conservée (v1.1).
+- Toute autre réponse (redirection 3xx, 404, 405…) arrête aussi l'envoi en conservant la file. Le Harvester **ne suit jamais une redirection**, pour que le token ne parte pas vers une autre adresse.
 - `latest.json` est toujours mis à jour localement, que l'envoi réussisse ou non (mode déconnecté).
 
 ---
@@ -181,3 +183,12 @@ Le code **409** rend le renvoi sans risque : si le Nester a bien reçu un rappor
 |---|---|---|
 | Anthony GIANNETTO | Harvester | |
 | Kaïs PERIDY | Nester | |
+
+---
+
+## 10. Historique des versions
+
+| Version | Date | Changement | Effet sur le Nester |
+|---|---|---|---|
+| 1.0 | 24/11/2026 | Version initiale | — |
+| 1.1 | 08/12/2026 | Sur 401 et 403, le Harvester garde la file `outbox/` au lieu de déplacer les rapports dans `rejected/` (une erreur de token aurait vidé toute la file). Redirections refusées, autres codes inattendus : arrêt de l'envoi, file conservée | Aucun : format du rapport et réponses du Nester inchangés (`schema_version` reste `"1.0"`) |
