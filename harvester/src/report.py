@@ -1,0 +1,203 @@
+"""Production du rapport JSON complet de la sonde (H-07).
+
+Point d'entrée d'une collecte : découverte des hôtes (H-04), mesure de la
+latence WAN (H-06), puis assemblage d'un rapport conforme au contrat
+d'échange v1.0 (contrat/CONTRAT_ECHANGE.md et contrat/report.schema.json).
+
+Écritures (contrat, section 6), toutes atomiques et en mode 640 :
+  reports/report_<probe_id>_<AAAAMMJJ>T<HHMMSS>Z.json   historique
+  reports/outbox/<même nom>                            en attente d'envoi (H-11)
+  reports/latest.json                                  dernier résultat (H-10)
+Un rapport non conforme au schéma n'est jamais envoyé : il est rangé dans
+reports/rejected/ pour analyse, et latest.json n'est pas remplacé.
+
+Lancement sur la sonde :
+    sudo -u seahawks -H /opt/seahawks/app/.venv/bin/python …/harvester/src/report.py
+"""
+
+from __future__ import annotations
+
+import hashlib
+import ipaddress
+import json
+import os
+import re
+import socket
+import sys
+import tempfile
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+from jsonschema import Draft202012Validator, FormatChecker
+
+from config import Config, ConfigError, load_config
+from discovery import DiscoveryResult, discover_hosts
+from latency import LatencyResult, measure_latency
+
+SCHEMA_VERSION = "1.0"
+
+# Emplacements relatifs au dépôt : harvester/src/report.py
+HARVESTER_DIR = Path(__file__).resolve().parents[1]
+VERSION_FILE = HARVESTER_DIR / "VERSION"
+SCHEMA_FILE = HARVESTER_DIR.parent / "contrat" / "report.schema.json"
+
+MAX_REPORT_BYTES = 1_000_000          # contrat, section 2.1 : 1 Mo au maximum
+VERSION_PATTERN = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
+FILE_MODE = 0o640                     # seahawks lit/écrit, groupe lit, autres rien
+
+
+class ReportError(Exception):
+    """Impossible de produire un rapport (fichier VERSION, schéma ou écriture)."""
+
+
+# ----------------------------------------------------------------------
+# Bloc « probe » : identité de la sonde
+# ----------------------------------------------------------------------
+
+def read_version(path: Path = VERSION_FILE) -> str:
+    """Version X.Y.Z : premier mot du fichier VERSION (la date qui suit est ignorée)."""
+    try:
+        words = path.read_text(encoding="utf-8").split()
+    except OSError as error:
+        raise ReportError(f"Fichier VERSION illisible : {path} ({error})") from None
+    if not words or not VERSION_PATTERN.fullmatch(words[0]):
+        raise ReportError(f"{path} doit commencer par une version X.Y.Z (ex. 0.1.0)")
+    return words[0]
+
+
+def _source_ip_towards(host: str) -> str | None:
+    """Adresse IPv4 locale que le système utiliserait pour joindre host.
+    Socket UDP « connecté » : aucun paquet n'est envoyé."""
+    try:
+        target = socket.getaddrinfo(host, 9, socket.AF_INET, socket.SOCK_DGRAM)[0][4][0]
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect((target, 9))
+            address = sock.getsockname()[0]
+    except OSError:
+        return None
+    return None if address.startswith("127.") or address == "0.0.0.0" else address
+
+
+def probe_ip(config: Config) -> str:
+    """IP de la sonde sur le LAN : via la cible de latence, sinon via le réseau scanné."""
+    fallback = str(next(ipaddress.IPv4Network(config.scan_network).hosts(), ""))
+    for host in (config.latency_target, fallback):
+        if host and (address := _source_ip_towards(host)):
+            return address
+    raise ReportError("Adresse IP de la sonde introuvable (aucune route réseau)")
+
+
+# ----------------------------------------------------------------------
+# Assemblage, validation, écriture
+# ----------------------------------------------------------------------
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc).replace(microsecond=0)
+
+
+def build_report(config: Config, scan: DiscoveryResult, latency: LatencyResult,
+                 version: str, ip: str, generated_at: datetime) -> dict:
+    """Rapport complet, dans l'ordre des champs du contrat (section 2.3)."""
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "report_id": str(uuid.uuid4()),
+        "generated_at": generated_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "probe": {
+            "probe_id": config.probe_id,
+            "hostname": socket.gethostname(),
+            "ip": ip,
+            "version": version,
+        },
+        "scan": scan.to_contract(),
+        "wan_latency": latency.to_contract(),
+    }
+
+
+def report_filename(probe_id: str, generated_at: datetime) -> str:
+    """Nommage du contrat (section 2.2) : report_<probe_id>_<AAAAMMJJ>T<HHMMSS>Z.json"""
+    return f"report_{probe_id}_{generated_at.strftime('%Y%m%dT%H%M%SZ')}.json"
+
+
+def serialize(report: dict) -> bytes:
+    """Octets exacts du fichier : JSON UTF-8 indenté (lisible par un technicien N1)."""
+    return (json.dumps(report, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+
+
+def validation_errors(report: dict, data: bytes) -> list[str]:
+    """Erreurs de conformité au contrat (liste vide si le rapport est conforme)."""
+    try:
+        schema = json.loads(SCHEMA_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise ReportError(f"Schéma du contrat illisible : {SCHEMA_FILE} ({error})") from None
+
+    validator = Draft202012Validator(schema, format_checker=FormatChecker())
+    errors = [f"{'/'.join(map(str, e.absolute_path)) or '(racine)'} : {e.message}"
+              for e in validator.iter_errors(report)]
+    if report["scan"]["hosts_found"] != len(report["scan"]["hosts"]):
+        errors.append("scan : hosts_found différent du nombre d'éléments de hosts")
+    if len(data) > MAX_REPORT_BYTES:
+        errors.append(f"taille {len(data)} octets : maximum {MAX_REPORT_BYTES}")
+    return errors
+
+
+def write_atomic(path: Path, data: bytes) -> None:
+    """Écrit dans un fichier temporaire du même dossier, puis le renomme :
+    un plantage ne laisse jamais de fichier à moitié écrit."""
+    descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=".tmp_")
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(temporary, FILE_MODE)
+        os.replace(temporary, path)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
+
+
+def collect(config: Config) -> dict:
+    """Une collecte complète. Renvoie un résumé : statut, fichier, empreinte, erreurs."""
+    version = read_version()
+    scan = discover_hosts(config)
+    latency = measure_latency(config)
+    generated_at = _utc_now()            # date de fin de la collecte (contrat)
+
+    report = build_report(config, scan, latency, version, probe_ip(config), generated_at)
+    data = serialize(report)
+    name = report_filename(config.probe_id, generated_at)
+    sha256 = hashlib.sha256(data).hexdigest()   # transmis à côté du rapport (H-11)
+
+    errors = validation_errors(report, data)
+    if errors:
+        write_atomic(config.rejected_dir / name, data)
+        return {"status": "rejected", "file": str(config.rejected_dir / name),
+                "sha256": sha256, "errors": errors}
+
+    write_atomic(config.reports_dir / name, data)            # historique
+    write_atomic(config.outbox_dir / name, data)             # file d'envoi
+    write_atomic(config.reports_dir / "latest.json", data)   # dernier résultat
+    return {"status": "ok", "file": str(config.reports_dir / name), "sha256": sha256,
+            "scan_status": scan.status, "hosts_found": len(scan.hosts),
+            "avg_ms": latency.avg_ms, "scan_error": scan.error,
+            "latency_error": latency.error}
+
+
+if __name__ == "__main__":
+    os.umask(0o027)   # tout fichier créé par la collecte : au plus 750 / 640
+
+    try:
+        configuration = load_config()
+    except ConfigError as error:
+        print(f"Configuration invalide : {error}", file=sys.stderr)
+        sys.exit(1)
+
+    try:
+        summary = collect(configuration)
+    except (ReportError, OSError) as error:
+        print(f"Échec de la production du rapport : {error}", file=sys.stderr)
+        sys.exit(4)
+
+    print(json.dumps(summary, indent=2, ensure_ascii=False))
+    sys.exit(0 if summary["status"] == "ok" else 3)

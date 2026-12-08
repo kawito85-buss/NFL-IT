@@ -1,0 +1,5 @@
+# Dépendances Python du Harvester (versions testées, décembre 2026)
+# Installation : /opt/seahawks/app/.venv/bin/pip install -r requirements.txt
+python-nmap==0.7.1
+icmplib==3.0.4
+jsonschema==4.26.0
