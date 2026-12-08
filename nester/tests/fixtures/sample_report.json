@@ -1,0 +1,27 @@
+{
+  "schema_version": "1.0",
+  "report_id": "3a731b10-3bf8-4bd0-9da2-dfd7ff7c9401",
+  "generated_at": "2026-12-03T08:00:00Z",
+  "probe": {
+    "probe_id": "harvester-sea-01",
+    "hostname": "harvester-sea-01",
+    "ip": "192.168.10.10",
+    "version": "0.1.0"
+  },
+  "scan": {
+    "network": "192.168.10.0/24",
+    "status": "success",
+    "started_at": "2026-12-03T07:59:00Z",
+    "duration_s": 1.5,
+    "hosts_found": 0,
+    "hosts": []
+  },
+  "wan_latency": {
+    "target": "1.1.1.1",
+    "samples": 4,
+    "avg_ms": 10.5,
+    "min_ms": 9.0,
+    "max_ms": 12.0,
+    "loss_pct": 0
+  }
+}
