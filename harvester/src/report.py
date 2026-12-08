@@ -8,6 +8,8 @@ d'échange v1.0 (contrat/CONTRAT_ECHANGE.md et contrat/report.schema.json).
   reports/report_<probe_id>_<AAAAMMJJ>T<HHMMSS>Z.json   historique
   reports/outbox/<même nom>                            en attente d'envoi (H-11)
   reports/latest.json                                  dernier résultat (H-10)
+Après l'écriture, la file outbox/ est envoyée au Nester (H-11, sender.py) ;
+si le Nester est injoignable, les rapports y restent (mode déconnecté).
 Un rapport non conforme au schéma n'est jamais envoyé : il est rangé dans
 reports/rejected/ pour analyse, et latest.json n'est pas remplacé.
 
@@ -34,6 +36,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 from config import Config, ConfigError, load_config
 from discovery import DiscoveryResult, discover_hosts
 from latency import LatencyResult, measure_latency
+from sender import send_pending
 
 SCHEMA_VERSION = "1.0"
 
@@ -199,5 +202,16 @@ if __name__ == "__main__":
         print(f"Échec de la production du rapport : {error}", file=sys.stderr)
         sys.exit(4)
 
+    # Envoi de la file d'attente (H-11). Un Nester injoignable n'est pas une erreur :
+    # la sonde fonctionne en mode déconnecté et renverra à la collecte suivante.
+    try:
+        sending = send_pending(configuration)
+    except OSError as error:
+        print(f"Échec de l'accès à la file d'envoi : {error}", file=sys.stderr)
+        sys.exit(4)
+    summary["sending"] = sending.to_summary()
+
     print(json.dumps(summary, indent=2, ensure_ascii=False))
-    sys.exit(0 if summary["status"] == "ok" else 3)
+    if summary["status"] != "ok":
+        sys.exit(3)
+    sys.exit(5 if sending.needs_action else 0)
