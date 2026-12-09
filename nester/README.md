@@ -6,6 +6,14 @@ de la sonde et l'empreinte `X-Report-SHA256`. Les rapports acceptés sont écrit
 dans `storage/reports/`; SQLite conserve les identifiants déjà reçus et le
 dernier contact de chaque sonde.
 
+## État des sondes
+
+Le service `nester.src.services.probe_status.get_probe_status` calcule l'état à
+partir du dernier contact enregistré : une sonde est `connected` si ce contact
+remonte à au plus deux intervalles de collecte, sinon elle est `disconnected`.
+L'intervalle par défaut est de 15 minutes. Le calcul est effectué à la demande,
+sans stocker un état susceptible de devenir obsolète entre deux collectes.
+
 ## Configuration et lancement local
 
 `NESTER_TOKEN_HASHES` est un objet JSON associant chaque `probe_id` à l'empreinte
