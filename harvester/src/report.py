@@ -10,6 +10,7 @@ d'échange v1.0 (contrat/CONTRAT_ECHANGE.md et contrat/report.schema.json).
   reports/latest.json                                  dernier résultat (H-10)
 Après l'écriture, la file outbox/ est envoyée au Nester (H-11, sender.py) ;
 si le Nester est injoignable, les rapports y restent (mode déconnecté).
+Chaque étape est journalisée en JSON dans logs/harvester.log (H-09, log.py).
 Un rapport non conforme au schéma n'est jamais envoyé : il est rangé dans
 reports/rejected/ pour analyse, et latest.json n'est pas remplacé.
 
@@ -22,11 +23,13 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import json
+import logging
 import os
 import re
 import socket
 import sys
 import tempfile
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -36,6 +39,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 from config import Config, ConfigError, load_config
 from discovery import DiscoveryResult, discover_hosts
 from latency import LatencyResult, measure_latency
+from log import log_event, setup_logging
 from sender import send_pending
 
 SCHEMA_VERSION = "1.0"
@@ -59,13 +63,28 @@ class ReportError(Exception):
 # ----------------------------------------------------------------------
 
 def read_version(path: Path = VERSION_FILE) -> str:
-    """Version X.Y.Z : premier mot du fichier VERSION (la date qui suit est ignorée)."""
+    """Version X.Y.Z : premier mot du fichier VERSION (H-08).
+
+    Format du fichier : « X.Y.Z AAAA-MM-JJTHH:MMZ », par exemple « 0.2.0 2026-12-08T14:40Z ».
+    Seul le numéro va dans le rapport (probe.version) : le schéma du contrat n'accepte
+    que X.Y.Z, sans suffixe ni date. Un numéro invalide bloque la collecte ; une date
+    absente ou mal formée est seulement signalée dans le journal (exigence du sujet :
+    identifiant + date/heure).
+    """
     try:
         words = path.read_text(encoding="utf-8").split()
     except OSError as error:
         raise ReportError(f"Fichier VERSION illisible : {path} ({error})") from None
     if not words or not VERSION_PATTERN.fullmatch(words[0]):
-        raise ReportError(f"{path} doit commencer par une version X.Y.Z (ex. 0.1.0)")
+        raise ReportError(f"{path} doit commencer par une version X.Y.Z (ex. 0.2.0)")
+
+    date = words[1] if len(words) > 1 else ""
+    try:
+        datetime.fromisoformat(date.replace("Z", "+00:00"))
+    except ValueError:
+        log_event(logging.WARNING, "version_date_invalid",
+                  "Date absente ou mal formée dans le fichier VERSION",
+                  version=words[0], date=date or None)
     return words[0]
 
 
@@ -163,8 +182,19 @@ def write_atomic(path: Path, data: bytes) -> None:
 def collect(config: Config) -> dict:
     """Une collecte complète. Renvoie un résumé : statut, fichier, empreinte, erreurs."""
     version = read_version()
+    log_event(logging.INFO, "collection_started", "Début de la collecte", version=version)
     scan = discover_hosts(config)
+    log_event(logging.INFO if scan.status == "success" else logging.WARNING, "scan_finished",
+              f"Découverte {scan.status} sur {scan.network}",
+              status=scan.status, network=scan.network, hosts_found=len(scan.hosts),
+              open_ports=sum(len(host["open_ports"]) for host in scan.hosts),
+              duration_s=scan.duration_s, error=scan.error)
+
     latency = measure_latency(config)
+    log_event(logging.INFO if latency.avg_ms is not None else logging.WARNING, "latency_measured",
+              f"Latence vers {latency.target}",
+              target=latency.target, avg_ms=latency.avg_ms, loss_pct=latency.loss_pct,
+              error=latency.error)
     generated_at = _utc_now()            # date de fin de la collecte (contrat)
 
     report = build_report(config, scan, latency, version, probe_ip(config), generated_at)
@@ -175,12 +205,16 @@ def collect(config: Config) -> dict:
     errors = validation_errors(report, data)
     if errors:
         write_atomic(config.rejected_dir / name, data)
+        log_event(logging.ERROR, "report_rejected", "Rapport non conforme au contrat, rangé dans rejected/",
+                  file=name, report_id=report["report_id"], sha256=sha256, errors=errors)
         return {"status": "rejected", "file": str(config.rejected_dir / name),
                 "sha256": sha256, "errors": errors}
 
     write_atomic(config.reports_dir / name, data)            # historique
     write_atomic(config.outbox_dir / name, data)             # file d'envoi
     write_atomic(config.reports_dir / "latest.json", data)   # dernier résultat
+    log_event(logging.INFO, "report_written", "Rapport écrit (historique, outbox/, latest.json)",
+              file=name, report_id=report["report_id"], sha256=sha256, size_bytes=len(data))
     return {"status": "ok", "file": str(config.reports_dir / name), "sha256": sha256,
             "scan_status": scan.status, "hosts_found": len(scan.hosts),
             "avg_ms": latency.avg_ms, "scan_error": scan.error,
@@ -193,12 +227,20 @@ if __name__ == "__main__":
     try:
         configuration = load_config()
     except ConfigError as error:
+        setup_logging(None, "inconnu")     # configuration illisible : emplacement par défaut
+        log_event(logging.ERROR, "config_invalid", "Configuration invalide", error=str(error))
         print(f"Configuration invalide : {error}", file=sys.stderr)
         sys.exit(1)
+
+    setup_logging(configuration.logs_dir, configuration.probe_id,
+                  secrets=(configuration.nester_token,))
+    started = time.monotonic()
 
     try:
         summary = collect(configuration)
     except (ReportError, OSError) as error:
+        log_event(logging.ERROR, "collection_failed", "Échec de la production du rapport",
+                  error=str(error))
         print(f"Échec de la production du rapport : {error}", file=sys.stderr)
         sys.exit(4)
 
@@ -207,9 +249,13 @@ if __name__ == "__main__":
     try:
         sending = send_pending(configuration)
     except OSError as error:
+        log_event(logging.ERROR, "send_failed", "Échec de l'accès à la file d'envoi", error=str(error))
         print(f"Échec de l'accès à la file d'envoi : {error}", file=sys.stderr)
         sys.exit(4)
     summary["sending"] = sending.to_summary()
+    log_event(logging.INFO, "collection_finished", "Fin de la collecte",
+              status=summary["status"], duration_s=round(time.monotonic() - started, 2),
+              **{f"sending_{key}": value for key, value in summary["sending"].items()})
 
     print(json.dumps(summary, indent=2, ensure_ascii=False))
     if summary["status"] != "ok":

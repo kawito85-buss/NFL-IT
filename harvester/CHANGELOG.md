@@ -1,0 +1,41 @@
+# Historique des versions du Seahawks Harvester
+
+Numérotation `MAJEUR.MINEUR.CORRECTIF` (versionnement sémantique), sans suffixe :
+le schéma du contrat d'échange n'accepte que `X.Y.Z` dans `probe.version`.
+
+- **CORRECTIF** : correction d'un défaut, sans nouvelle fonction.
+- **MINEUR** : nouvelle fonction, sans rien casser.
+- **MAJEUR** : changement incompatible (par exemple un nouveau format de rapport).
+- Tant que la version commence par `0.`, le Harvester est en développement ;
+  `1.0.0` est réservée à la version livrée pour la soutenance, après la recette (T-09).
+
+Le fichier `VERSION` contient le numéro et la date de la version, en UTC :
+`X.Y.Z AAAA-MM-JJTHH:MMZ`. Chaque version publiée porte l'étiquette Git
+`harvester-vX.Y.Z` sur la branche `main`.
+
+À ne pas confondre :
+
+| Numéro | Désigne |
+|---|---|
+| `probe.version` (ce fichier) | le logiciel Harvester |
+| `schema_version` (`"1.0"`) | le format du rapport |
+| version du contrat (v1.1) | le document des règles d'échange |
+
+---
+
+## 0.2.0 — 08/12/2026
+
+Première version fonctionnelle de bout en bout : collecte, rapport, envoi, journaux.
+
+- H-03 : configuration lue dans `.env` (mode 600 exigé), paramètres vérifiés.
+- H-04 : découverte des hôtes sans privilèges (nmap `--unprivileged`, sondes TCP).
+- H-05 : ports TCP ouverts (`-sT --top-ports 100`).
+- H-06 : latence WAN par pings ICMP non privilégiés (icmplib).
+- H-07 : rapport JSON conforme au contrat, validé par le schéma, écritures atomiques en 640.
+- H-11 : envoi au Nester en HTTPS vérifié, file `outbox/`, mode déconnecté (contrat v1.1).
+- H-09 : journaux structurés JSON avec rotation, secrets jamais journalisés.
+- H-08 : règle de version, date en UTC, `CHANGELOG.md`, version dans le journal.
+
+## 0.1.0 — 03/12/2026
+
+Arborescence du dépôt (H-02) : dossiers, `VERSION`, `.gitignore`. Aucun code.

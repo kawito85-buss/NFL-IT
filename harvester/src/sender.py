@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import ssl
 import sys
@@ -40,6 +41,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from config import Config, ConfigError, load_config
+from log import log_event, setup_logging
 
 # Délai d'attente d'une réponse du Nester, en secondes (contrat, section 3.1).
 REQUEST_TIMEOUT_S = 10
@@ -132,6 +134,17 @@ def pending_reports(config: Config) -> list[Path]:
     return sorted(path for path in config.outbox_dir.glob("report_*.json") if path.is_file())
 
 
+def _stop(result: SendResult, reason: str, remaining: int, needs_action: bool,
+          **fields) -> SendResult:
+    """Arrête l'envoi : la file reste dans outbox/. ERROR si un humain doit intervenir."""
+    result.stopped = reason
+    result.needs_action = needs_action
+    result.remaining = remaining
+    log_event(logging.ERROR if needs_action else logging.WARNING, "send_stopped", reason,
+              remaining=remaining, needs_action=needs_action, **fields)
+    return result
+
+
 def send_pending(config: Config, opener=None) -> SendResult:
     """Envoie les rapports de outbox/. Ne lève pas d'exception réseau : la cause d'un
     arrêt est dans result.stopped. Les erreurs d'accès aux fichiers locaux remontent."""
@@ -144,35 +157,40 @@ def send_pending(config: Config, opener=None) -> SendResult:
         try:
             status = _post(opener, config, data)
         except (urllib.error.URLError, OSError) as error:
-            result.stopped = _describe_network_error(error)
             # Un certificat refusé ne se répare pas tout seul : configuration à
             # corriger, ou tentative d'usurpation du Nester. Un humain doit regarder.
-            result.needs_action = isinstance(getattr(error, "reason", error), ssl.SSLError)
-            result.remaining = len(queue) - index
-            return result
+            certificate = isinstance(getattr(error, "reason", error), ssl.SSLError)
+            return _stop(result, _describe_network_error(error), len(queue) - index,
+                         certificate, file=path.name)
 
+        remaining = len(queue) - index
         if status in DELIVERED:
             path.unlink()
-            (result.delivered if status == 201 else result.duplicates).append(path.name)
+            if status == 201:
+                result.delivered.append(path.name)
+                log_event(logging.INFO, "report_sent", "Rapport accepté par le Nester",
+                          file=path.name, status=status)
+            else:
+                result.duplicates.append(path.name)
+                log_event(logging.INFO, "report_duplicate", "Rapport déjà reçu par le Nester",
+                          file=path.name, status=status)
         elif status in REJECTED:
             os.replace(path, config.rejected_dir / path.name)
             result.rejected.append(path.name)
+            log_event(logging.WARNING, "report_refused",
+                      "Rapport refusé par le Nester, rangé dans rejected/",
+                      file=path.name, status=status)
         elif status in AUTH_REFUSED:
-            result.stopped = (f"Nester : {status} — token ou identité de la sonde refusés "
-                              "(vérifier SEAHAWKS_NESTER_TOKEN et SEAHAWKS_PROBE_ID)")
-            result.needs_action = True
-            result.remaining = len(queue) - index
-            return result
+            return _stop(result, f"Nester : {status} — token ou identité de la sonde refusés "
+                         "(vérifier SEAHAWKS_NESTER_TOKEN et SEAHAWKS_PROBE_ID)",
+                         remaining, True, file=path.name, status=status)
         elif 500 <= status < 600:
-            result.stopped = f"Nester indisponible : {status}, renvoi à la collecte suivante"
-            result.remaining = len(queue) - index
-            return result
+            return _stop(result, f"Nester indisponible : {status}, renvoi à la collecte suivante",
+                         remaining, False, file=path.name, status=status)
         else:   # redirection, 404, 405… : adresse ou configuration à vérifier
-            result.stopped = (f"Réponse inattendue du Nester : {status} "
-                              "(vérifier SEAHAWKS_NESTER_URL)")
-            result.needs_action = True
-            result.remaining = len(queue) - index
-            return result
+            return _stop(result, f"Réponse inattendue du Nester : {status} "
+                         "(vérifier SEAHAWKS_NESTER_URL)",
+                         remaining, True, file=path.name, status=status)
 
     return result
 
@@ -185,6 +203,8 @@ if __name__ == "__main__":
         print(f"Configuration invalide : {error}", file=sys.stderr)
         sys.exit(1)
 
+    setup_logging(configuration.logs_dir, configuration.probe_id,
+                  secrets=(configuration.nester_token,))
     outcome = send_pending(configuration)
     print(json.dumps(outcome.to_summary(), indent=2, ensure_ascii=False))
     sys.exit(5 if outcome.needs_action else 0)
