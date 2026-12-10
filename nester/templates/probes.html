@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <title>Sondes | Seahawks</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='probes.css') }}">
+    <script defer src="{{ url_for('static', filename='probes.js') }}"></script>
+</head>
+<body>
+    <main class="dashboard">
+        <header class="page-header">
+            <div>
+                <p class="eyebrow">SUPERVISION / NESTER</p>
+                <h1>État des sondes</h1>
+                <p class="page-description">Disponibilité et dernières informations reçues de vos sondes.</p>
+            </div>
+            <button class="refresh-button" type="button" onclick="window.location.reload()">
+                <span aria-hidden="true">↻</span>
+                Actualiser
+            </button>
+        </header>
+
+        <section class="summary-grid" aria-label="Résumé des sondes">
+            <article class="summary-card">
+                <span class="summary-label">Sondes configurées</span>
+                <strong>{{ probes|length }}</strong>
+                <span class="summary-hint">dans Nester</span>
+            </article>
+            <article class="summary-card">
+                <span class="summary-label">En ligne</span>
+                <strong class="online-value">{{ online_count }}</strong>
+                <span class="summary-hint">contact récent</span>
+            </article>
+            <article class="summary-card">
+                <span class="summary-label">Hors ligne</span>
+                <strong class="offline-value">{{ probes|length - online_count }}</strong>
+                <span class="summary-hint">ou jamais contactées</span>
+            </article>
+        </section>
+
+        <section class="probe-panel" aria-labelledby="inventory-title">
+            <div class="panel-heading">
+                <div>
+                    <h2 id="inventory-title">Inventaire</h2>
+                    <p><span id="visible-count">{{ probes|length }}</span> sonde(s) affichée(s)</p>
+                </div>
+                <label class="search-box">
+                    <span class="visually-hidden">Rechercher une sonde</span>
+                    <span class="search-icon" aria-hidden="true"></span>
+                    <input id="probe-search" type="search" placeholder="Rechercher une sonde…" autocomplete="off">
+                </label>
+            </div>
+
+            {% if probes %}
+            <div class="table-scroll">
+                <table>
+                    <thead>
+                        <tr>
+                            <th scope="col">Sonde</th>
+                            <th scope="col">État</th>
+                            <th scope="col">Version</th>
+                            <th scope="col">Dernier contact</th>
+                            <th scope="col">Dernier scan</th>
+                        </tr>
+                    </thead>
+                    <tbody id="probe-rows">
+                        {% for probe in probes %}
+                        <tr data-search="{{ probe.probe_id }} {{ probe.hostname or '' }} {{ probe.ip or '' }}">
+                            <td>
+                                <div class="probe-name">{{ probe.hostname or probe.probe_id }}</div>
+                                <div class="probe-meta">
+                                    <span>{{ probe.probe_id }}</span>
+                                    {% if probe.ip %}<span>{{ probe.ip }}</span>{% endif %}
+                                </div>
+                            </td>
+                            <td>
+                                {% if probe.status == "connected" %}
+                                <span class="status-badge status-online"><span class="status-dot" aria-hidden="true"></span>En ligne</span>
+                                {% else %}
+                                <span class="status-badge status-offline"><span class="status-dot" aria-hidden="true"></span>Hors ligne</span>
+                                {% endif %}
+                            </td>
+                            <td><span class="version-tag">{{ probe.version or "—" }}</span></td>
+                            <td>
+                                {% if probe.last_contact %}
+                                <time class="date-value local-date" datetime="{{ probe.last_contact }}">{{ probe.last_contact }}</time>
+                                <span class="date-relative" data-relative="{{ probe.last_contact }}"></span>
+                                {% else %}
+                                <span class="date-value">—</span>
+                                <span class="date-relative">Jamais contactée</span>
+                                {% endif %}
+                            </td>
+                            <td>
+                                {% if probe.last_scan_at %}
+                                <time class="scan-value local-date" datetime="{{ probe.last_scan_at }}">{{ probe.last_scan_at }}</time>
+                                <span class="scan-status scan-{{ probe.scan_status }}">
+                                    {% if probe.scan_status == "success" %}Réussi
+                                    {% elif probe.scan_status == "partial" %}Partiel
+                                    {% else %}Échec{% endif %}
+                                </span>
+                                {% else %}
+                                <span class="date-value">Aucun scan</span>
+                                {% endif %}
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+                <p id="no-results" class="empty-state" hidden>Aucune sonde ne correspond à cette recherche.</p>
+            </div>
+            {% else %}
+            <p class="empty-state">Aucune sonde n’est configurée dans Nester.</p>
+            {% endif %}
+
+            <footer class="panel-footer">
+                <span>État calculé à partir du dernier contact (délai : 2 intervalles de collecte).</span>
+                <span>Actualisé à <time id="page-time"></time></span>
+            </footer>
+        </section>
+    </main>
+</body>
+</html>

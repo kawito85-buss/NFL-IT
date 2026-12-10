@@ -22,10 +22,21 @@ def initialize_database(database_path: Path) -> None:
             """
             CREATE TABLE IF NOT EXISTS probes (
                 probe_id TEXT PRIMARY KEY,
-                last_contact TEXT NOT NULL
+                last_contact TEXT NOT NULL,
+                hostname TEXT,
+                ip TEXT,
+                version TEXT,
+                scan_status TEXT,
+                last_scan_at TEXT
             )
             """
         )
+        probe_columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(probes)")
+        }
+        for column in ("hostname", "ip", "version", "scan_status", "last_scan_at"):
+            if column not in probe_columns:
+                connection.execute(f"ALTER TABLE probes ADD COLUMN {column} TEXT")
         connection.commit()
     finally:
         connection.close()
@@ -36,6 +47,11 @@ def store_report(
     reports_directory: Path,
     report_id: str,
     probe_id: str,
+    hostname: str,
+    ip: str,
+    version: str,
+    scan_status: str,
+    scan_started_at: str,
     raw_report: bytes,
 ) -> bool:
     reports_directory.mkdir(parents=True, exist_ok=True)
@@ -65,10 +81,26 @@ def store_report(
         )
         connection.execute(
             """
-            INSERT INTO probes (probe_id, last_contact) VALUES (?, ?)
-            ON CONFLICT(probe_id) DO UPDATE SET last_contact = excluded.last_contact
+            INSERT INTO probes (
+                probe_id, last_contact, hostname, ip, version, scan_status, last_scan_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(probe_id) DO UPDATE SET
+                last_contact = excluded.last_contact,
+                hostname = excluded.hostname,
+                ip = excluded.ip,
+                version = excluded.version,
+                scan_status = excluded.scan_status,
+                last_scan_at = excluded.last_scan_at
             """,
-            (probe_id, received_at),
+            (
+                probe_id,
+                received_at,
+                hostname,
+                ip,
+                version,
+                scan_status,
+                scan_started_at,
+            ),
         )
         connection.commit()
         return True

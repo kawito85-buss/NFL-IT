@@ -7,6 +7,7 @@ import uuid
 from pathlib import Path
 
 from nester.src import create_app
+from nester.src.services.report_repository import initialize_database
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
@@ -101,8 +102,99 @@ class ReportEndpointTests(unittest.TestCase):
                 "SELECT last_contact FROM probes WHERE probe_id = ?", (PROBE_ID,)
             ).fetchone()
             self.assertIsNotNone(last_contact)
+            probe = connection.execute(
+                "SELECT hostname, ip, version, scan_status, last_scan_at "
+                "FROM probes WHERE probe_id = ?",
+                (PROBE_ID,),
+            ).fetchone()
+            self.assertEqual(
+                probe,
+                (
+                    "harvester-sea-01",
+                    "192.168.10.10",
+                    "0.1.0",
+                    "success",
+                    "2026-12-03T07:59:00Z",
+                ),
+            )
         finally:
             connection.close()
+
+    def test_lists_configured_probes_with_status_and_latest_report_details(self) -> None:
+        self.post_report(make_report())
+
+        response = self.client.get("/api/v1/probes")
+
+        self.assertEqual(response.status_code, 200)
+        probe = response.get_json()["probes"][0]
+        self.assertEqual(probe["probe_id"], PROBE_ID)
+        self.assertEqual(probe["status"], "connected")
+        self.assertEqual(probe["hostname"], "harvester-sea-01")
+        self.assertEqual(probe["ip"], "192.168.10.10")
+        self.assertEqual(probe["version"], "0.1.0")
+        self.assertEqual(probe["scan_status"], "success")
+        self.assertEqual(probe["last_scan_at"], "2026-12-03T07:59:00Z")
+        self.assertIsNotNone(probe["last_contact"])
+
+    def test_dashboard_renders_probe_inventory(self) -> None:
+        self.post_report(make_report())
+
+        response = self.client.get("/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("État des sondes".encode("utf-8"), response.data)
+        self.assertIn(b"harvester-sea-01", response.data)
+        self.assertIn(b"0.1.0", response.data)
+        self.assertIn(b"En ligne", response.data)
+
+    def test_lists_configured_probe_that_has_never_contacted_nester(self) -> None:
+        self.client.application.config["TOKEN_HASHES"]["harvester-sea-02"] = (
+            hashlib.sha256(b"another-test-token").hexdigest()
+        )
+
+        response = self.client.get("/api/v1/probes")
+
+        self.assertEqual(response.status_code, 200)
+        probes = response.get_json()["probes"]
+        self.assertEqual([probe["probe_id"] for probe in probes], [
+            "harvester-sea-01",
+            "harvester-sea-02",
+        ])
+        self.assertEqual(probes[1]["status"], "disconnected")
+        self.assertIsNone(probes[1]["last_contact"])
+        self.assertIsNone(probes[1]["version"])
+
+    def test_database_initialization_migrates_existing_probe_table(self) -> None:
+        legacy_database = Path(self.temporary_directory.name) / "legacy.sqlite3"
+        connection = sqlite3.connect(legacy_database)
+        try:
+            connection.execute(
+                "CREATE TABLE probes (probe_id TEXT PRIMARY KEY, last_contact TEXT NOT NULL)"
+            )
+            connection.execute(
+                "INSERT INTO probes (probe_id, last_contact) VALUES (?, ?)",
+                (PROBE_ID, "2026-12-03T08:00:00Z"),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        initialize_database(legacy_database)
+
+        connection = sqlite3.connect(legacy_database)
+        try:
+            columns = {
+                row[1] for row in connection.execute("PRAGMA table_info(probes)")
+            }
+            last_contact = connection.execute(
+                "SELECT last_contact FROM probes WHERE probe_id = ?", (PROBE_ID,)
+            ).fetchone()[0]
+        finally:
+            connection.close()
+        self.assertTrue(
+            {"hostname", "ip", "version", "scan_status", "last_scan_at"} <= columns
+        )
+        self.assertEqual(last_contact, "2026-12-03T08:00:00Z")
 
     def test_duplicate_report_returns_409(self) -> None:
         report = make_report()

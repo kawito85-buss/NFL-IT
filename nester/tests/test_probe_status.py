@@ -1,7 +1,10 @@
 import unittest
 from datetime import datetime, timedelta, timezone
 
-from nester.src.services.probe_status import get_probe_status
+from nester.src.services.probe_status import (
+    DEFAULT_COLLECTION_INTERVAL_MINUTES,
+    get_probe_status,
+)
 
 
 class ProbeStatusTests(unittest.TestCase):
@@ -9,12 +12,14 @@ class ProbeStatusTests(unittest.TestCase):
         self.now = datetime(2026, 12, 9, 20, 0, tzinfo=timezone.utc)
 
     def test_is_connected_at_exactly_twice_the_collection_interval(self) -> None:
-        last_contact = (self.now - timedelta(minutes=30)).isoformat()
+        timeout = 2 * DEFAULT_COLLECTION_INTERVAL_MINUTES
+        last_contact = (self.now - timedelta(minutes=timeout)).isoformat()
 
         self.assertEqual(get_probe_status(last_contact, now=self.now), "connected")
 
     def test_is_disconnected_when_contact_is_older_than_timeout(self) -> None:
-        last_contact = (self.now - timedelta(minutes=30, seconds=1)).isoformat()
+        timeout = 2 * DEFAULT_COLLECTION_INTERVAL_MINUTES
+        last_contact = (self.now - timedelta(minutes=timeout, seconds=1)).isoformat()
 
         self.assertEqual(get_probe_status(last_contact, now=self.now), "disconnected")
 

@@ -54,7 +54,7 @@ def _load_token_hashes() -> dict[str, str]:
 
 
 def create_app(config: dict[str, Any] | None = None) -> Flask:
-    app = Flask(__name__)
+    app = Flask(__name__, template_folder="../templates", static_folder="../static")
     nester_root = REPOSITORY_ROOT / "nester"
     app.config.from_mapping(
         MAX_CONTENT_LENGTH=MAX_REPORT_BYTES,

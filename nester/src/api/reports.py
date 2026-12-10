@@ -7,10 +7,12 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from flask import Blueprint, current_app, g, jsonify, request
+from flask import Blueprint, current_app, g, jsonify, render_template, request
 from jsonschema.exceptions import ValidationError
 
 from nester.src.services.report_repository import store_report
+from nester.src.services.probe_repository import list_probes
+from nester.src.services.probe_status import get_probe_status
 
 
 logger = logging.getLogger(__name__)
@@ -61,6 +63,32 @@ def _report_identifiers(report: Any) -> tuple[str | None, str | None]:
         report_id if isinstance(report_id, str) else None,
         probe_id if isinstance(probe_id, str) else None,
     )
+
+
+@reports_blueprint.get("/")
+def dashboard():
+    probes = list_probes(
+        Path(current_app.config["DATABASE_PATH"]),
+        list(current_app.config["TOKEN_HASHES"]),
+    )
+    for probe in probes:
+        probe["status"] = get_probe_status(probe["last_contact"])
+    return render_template(
+        "probes.html",
+        probes=probes,
+        online_count=sum(probe["status"] == "connected" for probe in probes),
+    )
+
+
+@reports_blueprint.get("/api/v1/probes")
+def get_probes():
+    probes = list_probes(
+        Path(current_app.config["DATABASE_PATH"]),
+        list(current_app.config["TOKEN_HASHES"]),
+    )
+    for probe in probes:
+        probe["status"] = get_probe_status(probe["last_contact"])
+    return jsonify(probes=probes)
 
 
 @reports_blueprint.post("/api/v1/reports")
@@ -148,6 +176,11 @@ def receive_report():
         Path(current_app.config["REPORTS_DIRECTORY"]),
         report_id,
         probe_id,
+        report["probe"]["hostname"],
+        report["probe"]["ip"],
+        report["probe"]["version"],
+        report["scan"]["status"],
+        report["scan"]["started_at"],
         raw_report,
     )
     if not created:

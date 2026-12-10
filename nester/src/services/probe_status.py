@@ -3,7 +3,7 @@ from typing import Literal
 
 
 ProbeStatus = Literal["connected", "disconnected"]
-DEFAULT_COLLECTION_INTERVAL_MINUTES = 15
+DEFAULT_COLLECTION_INTERVAL_MINUTES = 30
 
 
 def get_probe_status(
