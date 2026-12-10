@@ -23,6 +23,23 @@ Le fichier `VERSION` contient le numéro et la date de la version, en UTC :
 
 ---
 
+## 0.4.0 — 10/12/2026
+
+Tableau de bord local (H-10).
+
+- `dashboard.py` génère à chaque collecte `/opt/seahawks/www/index.html` (page autonome en
+  français, rafraîchie toutes les 60 s) et `status.json`, à partir de la base SQLite
+  (repli sur `latest.json`).
+- Page : les 5 indicateurs du sujet en tête, envoi au centre, hôtes et ports avec zone de
+  recherche, 10 dernières collectes, latence moyenne sur 24 h, `report_id` et SHA-256.
+  Alerte « données anciennes » au-delà de 2 × l'intervalle de collecte.
+- Sécurité : tout est échappé (`html.escape`), politique CSP stricte (empreintes du style et
+  du script intégrés), aucune ressource externe, aucun secret dans `www/`.
+- Commandes pour les techniciens (groupe `seahawks-view`, lecture seule de `www/`) :
+  `seahawks-status` (verdict et codes de sortie 0/1/2) et `seahawks-dashboard` (serveur
+  temporaire lié à 127.0.0.1, consulté par tunnel SSH).
+- Une erreur de génération est journalisée (`dashboard_error`) sans arrêter la collecte.
+
 ## 0.3.0 — 10/12/2026
 
 Base de données SQLite locale (H-17), demandée par l'encadrant.

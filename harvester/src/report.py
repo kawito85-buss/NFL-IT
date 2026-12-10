@@ -14,6 +14,8 @@ Chaque étape est journalisée en JSON dans logs/harvester.log (H-09, log.py).
 Un rapport conforme est aussi enregistré dans la base SQLite locale
 data/harvester.sqlite3 (H-17, database.py) ; une erreur de la base est journalisée
 (database_error) mais n'empêche ni l'écriture des fichiers ni l'envoi.
+En fin de collecte, le tableau de bord local www/index.html et www/status.json est
+régénéré (H-10, dashboard.py) ; une erreur y est journalisée sans arrêter la collecte.
 Un rapport non conforme au schéma n'est jamais envoyé : il est rangé dans
 reports/rejected/ pour analyse, et latest.json n'est pas remplacé.
 
@@ -41,6 +43,7 @@ from pathlib import Path
 from jsonschema import Draft202012Validator, FormatChecker
 
 from config import Config, ConfigError, load_config
+from dashboard import write_dashboard
 from database import DatabaseError, open_database, record_report
 from discovery import DiscoveryResult, discover_hosts
 from latency import LatencyResult, measure_latency
@@ -289,6 +292,8 @@ if __name__ == "__main__":
         print(f"Échec de l'accès à la file d'envoi : {error}", file=sys.stderr)
         sys.exit(4)
     summary["sending"] = sending.to_summary()
+    # Tableau de bord local (H-10), après l'envoi : il affiche l'état de la file à jour.
+    summary["dashboard"] = write_dashboard(configuration)
     log_event(logging.INFO, "collection_finished", "Fin de la collecte",
               status=summary["status"], duration_s=round(time.monotonic() - started, 2),
               **{f"sending_{key}": value for key, value in summary["sending"].items()})

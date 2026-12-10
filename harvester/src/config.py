@@ -79,6 +79,11 @@ class Config:
         """Base SQLite locale (H-17) : stockage de consultation, en plus des fichiers JSON."""
         return self.data_dir / "harvester.sqlite3"
 
+    @property
+    def www_dir(self) -> Path:
+        """Tableau de bord local (H-10) : seul dossier lisible par le groupe seahawks-view."""
+        return self.base_dir / "www"
+
 
 # ----------------------------------------------------------------------
 # Lecture du fichier
