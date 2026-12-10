@@ -19,9 +19,11 @@ Sécurité de la page :
     petit script intégrés, identifiés par leur empreinte SHA-256, sont autorisés ;
   - ni le token ni l'URL du Nester ne sont écrits dans www/.
 
-Le script intégré ne sert qu'à deux choses : afficher l'âge des données et l'alerte
+Le script intégré sert à trois choses : afficher l'âge des données et l'alerte
 « données anciennes » (plus de 2 × l'intervalle de collecte, même règle que le Nester,
-contrat section 7), et filtrer le tableau des hôtes. Sans lui, la page reste lisible.
+contrat section 7), filtrer le tableau des hôtes, et recharger la page toutes les 60 s,
+sauf pendant une recherche (sinon le rechargement effacerait la saisie). Sans script,
+la page reste lisible et se recharge par la balise <noscript>.
 
 Une erreur de génération est journalisée (dashboard_error) et n'arrête jamais la collecte.
 Le dossier www/ est créé au déploiement par root (2750, groupe seahawks-view) : la sonde
@@ -246,6 +248,13 @@ SCRIPT = """
   }
   var filtre = document.getElementById('filtre');
   var compte = document.getElementById('compte-filtre');
+  var periode = Number(body.getAttribute('data-refresh-seconds')) * 1000;
+  function planifier() {
+    setTimeout(function () {
+      if (filtre && filtre.value.trim() !== '') { planifier(); } else { location.reload(); }
+    }, periode);
+  }
+  if (periode > 0) { planifier(); }
   if (filtre) {
     filtre.addEventListener('input', function () {
       var q = filtre.value.trim().toLowerCase();
@@ -281,13 +290,13 @@ def render_html(view: dict | None, source: str, database_error: str | None, pend
                 stale_minutes: int, page_time: datetime) -> str:
     head = ('<!DOCTYPE html>\n<html lang="fr">\n<head>\n<meta charset="utf-8">\n'
             f'<meta http-equiv="Content-Security-Policy" content="{e(CSP)}">\n'
-            f'<meta http-equiv="refresh" content="{REFRESH_SECONDS}">\n'
+            f'<noscript><meta http-equiv="refresh" content="{REFRESH_SECONDS}"></noscript>\n'
             '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
             '<title>Seahawks Harvester — tableau de bord</title>\n'
             f'<style>{CSS}</style>\n</head>\n')
 
     if view is None:
-        return (head + '<body data-collected-at="" data-stale-minutes="0">\n'
+        return (head + f'<body data-collected-at="" data-stale-minutes="0" data-refresh-seconds="{REFRESH_SECONDS}">\n'
                 '<header><h1>Seahawks Harvester — tableau de bord local</h1></header>\n'
                 '<main><div class="note">Aucune collecte enregistrée pour l’instant. '
                 'Le tableau de bord se remplira après la première collecte.</div></main>\n'
@@ -298,7 +307,8 @@ def render_html(view: dict | None, source: str, database_error: str | None, pend
     total_ports = sum(len(host["open_ports"]) for host in view["hosts"])
 
     parts = [head,
-             f'<body data-collected-at="{e(collection["generated_at"])}" data-stale-minutes="{stale_minutes}">\n',
+             f'<body data-collected-at="{e(collection["generated_at"])}" data-stale-minutes="{stale_minutes}" '
+             f'data-refresh-seconds="{REFRESH_SECONDS}">\n',
              '<header><h1>Seahawks Harvester — tableau de bord local</h1>',
              f'<p>Sonde <strong>{e(probe["probe_id"])}</strong> — dernière collecte le '
              f'{e(fr_date(collection["generated_at"]))} <span id="age"></span></p></header>\n<main>\n',
@@ -376,7 +386,7 @@ def render_html(view: dict | None, source: str, database_error: str | None, pend
     parts.append(f'<footer>Rapport <code>{e(collection["report_id"])}</code> — SHA-256 '
                  f'<code>{e(collection["sha256"][:16])}…</code> — source : {e("base SQLite locale" if source == "base" else "latest.json")}'
                  f'{" (base : " + e(database_error) + ")" if database_error else ""}'
-                 f' — page générée le {e(fr_date(_iso(page_time)))}, rafraîchie toutes les {REFRESH_SECONDS} s.</footer>\n')
+                 f' — page générée le {e(fr_date(_iso(page_time)))}, rafraîchie toutes les {REFRESH_SECONDS} s (en pause pendant une recherche).</footer>\n')
     parts.append(f'<script>{SCRIPT}</script>\n</body>\n</html>\n')
     return "".join(parts)
 
