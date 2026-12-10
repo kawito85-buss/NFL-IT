@@ -23,6 +23,22 @@ Le fichier `VERSION` contient le numéro et la date de la version, en UTC :
 
 ---
 
+## 0.3.0 — 10/12/2026
+
+Base de données SQLite locale (H-17), demandée par l'encadrant.
+
+- H-17 : chaque collecte conforme est enregistrée dans `/opt/seahawks/data/harvester.sqlite3`
+  (tables `collections`, `hosts`, `open_ports`), **en plus** des fichiers JSON, qui restent
+  le format d'échange du contrat. Contrat inchangé.
+- L'état d'envoi au Nester (`en_attente`, `envoye`, `doublon`, `refuse`) est mis à jour par
+  `sender.py`.
+- Requêtes paramétrées, une transaction par collecte, tables STRICT, clés étrangères et
+  contraintes CHECK reprises du schéma du contrat ; base en 640 dans un dossier 750.
+- Import de l'historique existant à la création, puis rattrapage automatique des rapports
+  manquants (après une panne de la base).
+- Une erreur de la base est journalisée (`database_error`) sans arrêter la collecte ni l'envoi.
+- Consultation en lecture seule : `python database.py` affiche le résumé de la base.
+
 ## 0.2.0 — 08/12/2026
 
 Première version fonctionnelle de bout en bout : collecte, rapport, envoi, journaux.

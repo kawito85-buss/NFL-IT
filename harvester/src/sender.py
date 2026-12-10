@@ -19,6 +19,9 @@ Sur 401/403, le contrat v1.0 prévoyait rejected/ : une erreur de token touche
 TOUS les rapports, qui seraient perdus pour l'envoi. On s'arrête et on garde la
 file, qui repart dès que le token est corrigé (proposition de révision du contrat).
 
+L'état de chaque rapport (envoye, doublon, refuse) est aussi reporté dans la base
+SQLite locale (H-17) ; une erreur de la base est journalisée sans arrêter l'envoi.
+
 Sécurité : TLS toujours vérifié (SEAHAWKS_CA_BUNDLE, sinon autorités du système),
 nom du serveur contrôlé, redirections refusées (le token ne part jamais vers un
 autre serveur), token jamais affiché ni journalisé.
@@ -33,6 +36,7 @@ import hashlib
 import json
 import logging
 import os
+import sqlite3
 import ssl
 import sys
 import urllib.error
@@ -41,6 +45,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from config import Config, ConfigError, load_config
+from database import DUPLICATE, REFUSED, SENT, connect, set_send_status
 from log import log_event, setup_logging
 
 # Délai d'attente d'une réponse du Nester, en secondes (contrat, section 3.1).
@@ -128,6 +133,25 @@ def _describe_network_error(error: BaseException) -> str:
     return f"Nester injoignable : {reason}"[:300]
 
 
+def _record_status(config: Config, name: str, status: str) -> None:
+    """Reporte l'état d'envoi dans la base SQLite (H-17), sans jamais bloquer l'envoi.
+
+    La base n'est pas créée ici (c'est le rôle de report.py) : si elle n'existe pas
+    encore, il n'y a rien à mettre à jour."""
+    if not config.database_path.is_file():
+        return
+    try:
+        connection = connect(config.database_path)
+        try:
+            set_send_status(connection, name, status)
+        finally:
+            connection.close()
+    except sqlite3.Error as error:
+        log_event(logging.ERROR, "database_error",
+                  "État d'envoi non enregistré dans la base SQLite",
+                  file=name, send_status=status, error=str(error)[:300])
+
+
 def pending_reports(config: Config) -> list[Path]:
     """Rapports en attente, du plus ancien au plus récent.
     Le nom report_<probe_id>_<AAAAMMJJ>T<HHMMSS>Z.json se trie dans l'ordre chronologique."""
@@ -166,6 +190,7 @@ def send_pending(config: Config, opener=None) -> SendResult:
         remaining = len(queue) - index
         if status in DELIVERED:
             path.unlink()
+            _record_status(config, path.name, SENT if status == 201 else DUPLICATE)
             if status == 201:
                 result.delivered.append(path.name)
                 log_event(logging.INFO, "report_sent", "Rapport accepté par le Nester",
@@ -176,6 +201,7 @@ def send_pending(config: Config, opener=None) -> SendResult:
                           file=path.name, status=status)
         elif status in REJECTED:
             os.replace(path, config.rejected_dir / path.name)
+            _record_status(config, path.name, REFUSED)
             result.rejected.append(path.name)
             log_event(logging.WARNING, "report_refused",
                       "Rapport refusé par le Nester, rangé dans rejected/",

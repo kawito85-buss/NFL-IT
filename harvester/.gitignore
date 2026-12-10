@@ -5,3 +5,7 @@ reports/*
 !reports/.gitkeep
 logs/*
 !logs/.gitkeep
+data/*
+!data/.gitkeep
+*.sqlite3
+*.sqlite3-journal
