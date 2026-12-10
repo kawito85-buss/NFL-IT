@@ -70,6 +70,15 @@ class Config:
     def logs_dir(self) -> Path:
         return self.base_dir / "logs"
 
+    @property
+    def data_dir(self) -> Path:
+        return self.base_dir / "data"
+
+    @property
+    def database_path(self) -> Path:
+        """Base SQLite locale (H-17) : stockage de consultation, en plus des fichiers JSON."""
+        return self.data_dir / "harvester.sqlite3"
+
 
 # ----------------------------------------------------------------------
 # Lecture du fichier
