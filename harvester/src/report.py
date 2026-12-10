@@ -11,6 +11,11 @@ d'échange v1.0 (contrat/CONTRAT_ECHANGE.md et contrat/report.schema.json).
 Après l'écriture, la file outbox/ est envoyée au Nester (H-11, sender.py) ;
 si le Nester est injoignable, les rapports y restent (mode déconnecté).
 Chaque étape est journalisée en JSON dans logs/harvester.log (H-09, log.py).
+Un rapport conforme est aussi enregistré dans la base SQLite locale
+data/harvester.sqlite3 (H-17, database.py) ; une erreur de la base est journalisée
+(database_error) mais n'empêche ni l'écriture des fichiers ni l'envoi.
+En fin de collecte, le tableau de bord local www/index.html et www/status.json est
+régénéré (H-10, dashboard.py) ; une erreur y est journalisée sans arrêter la collecte.
 Un rapport non conforme au schéma n'est jamais envoyé : il est rangé dans
 reports/rejected/ pour analyse, et latest.json n'est pas remplacé.
 
@@ -27,6 +32,7 @@ import logging
 import os
 import re
 import socket
+import sqlite3
 import sys
 import tempfile
 import time
@@ -37,6 +43,8 @@ from pathlib import Path
 from jsonschema import Draft202012Validator, FormatChecker
 
 from config import Config, ConfigError, load_config
+from dashboard import write_dashboard
+from database import DatabaseError, open_database, record_report
 from discovery import DiscoveryResult, discover_hosts
 from latency import LatencyResult, measure_latency
 from log import log_event, setup_logging
@@ -179,6 +187,35 @@ def write_atomic(path: Path, data: bytes) -> None:
         raise
 
 
+def save_to_database(config: Config, report: dict, name: str, sha256: str) -> str:
+    """Enregistre le rapport validé dans la base SQLite (H-17).
+
+    Renvoie "ok", "duplicate" (déjà en base) ou "error". Ne lève jamais d'exception :
+    les fichiers JSON sont déjà écrits, la collecte et l'envoi continuent (continuité
+    de service). La base est créée à la première collecte ; à chaque ouverture, les
+    rapports de l'historique qui y manquent sont ajoutés (dont celui-ci)."""
+    try:
+        connection, created, imported = open_database(config.database_path,
+                                                      config.reports_dir, validation_errors)
+        try:
+            if created:
+                log_event(logging.INFO, "database_created", "Base SQLite créée",
+                          path=str(config.database_path), imported=imported)
+            elif imported > 1:   # 1 = la collecte en cours, cas normal
+                log_event(logging.WARNING, "database_resynced",
+                          "Rapports manquants ajoutés à la base SQLite", imported=imported - 1)
+            stored = record_report(connection, report, name, sha256)
+        finally:
+            connection.close()
+    except (sqlite3.Error, DatabaseError, ReportError, OSError) as error:
+        log_event(logging.ERROR, "database_error",
+                  "Rapport non enregistré dans la base SQLite (fichiers JSON écrits)",
+                  file=name, report_id=report["report_id"], error=str(error)[:300])
+        return "error"
+    # La collecte en cours, déjà écrite dans reports/, arrive normalement par l'import.
+    return "ok" if stored or imported > 0 else "duplicate"
+
+
 def collect(config: Config) -> dict:
     """Une collecte complète. Renvoie un résumé : statut, fichier, empreinte, erreurs."""
     version = read_version()
@@ -215,7 +252,9 @@ def collect(config: Config) -> dict:
     write_atomic(config.reports_dir / "latest.json", data)   # dernier résultat
     log_event(logging.INFO, "report_written", "Rapport écrit (historique, outbox/, latest.json)",
               file=name, report_id=report["report_id"], sha256=sha256, size_bytes=len(data))
+    database = save_to_database(config, report, name, sha256)
     return {"status": "ok", "file": str(config.reports_dir / name), "sha256": sha256,
+            "database": database,
             "scan_status": scan.status, "hosts_found": len(scan.hosts),
             "avg_ms": latency.avg_ms, "scan_error": scan.error,
             "latency_error": latency.error}
@@ -253,6 +292,8 @@ if __name__ == "__main__":
         print(f"Échec de l'accès à la file d'envoi : {error}", file=sys.stderr)
         sys.exit(4)
     summary["sending"] = sending.to_summary()
+    # Tableau de bord local (H-10), après l'envoi : il affiche l'état de la file à jour.
+    summary["dashboard"] = write_dashboard(configuration)
     log_event(logging.INFO, "collection_finished", "Fin de la collecte",
               status=summary["status"], duration_s=round(time.monotonic() - started, 2),
               **{f"sending_{key}": value for key, value in summary["sending"].items()})

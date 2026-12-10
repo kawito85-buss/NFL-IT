@@ -23,6 +23,39 @@ Le fichier `VERSION` contient le numéro et la date de la version, en UTC :
 
 ---
 
+## 0.4.0 — 10/12/2026
+
+Tableau de bord local (H-10).
+
+- `dashboard.py` génère à chaque collecte `/opt/seahawks/www/index.html` (page autonome en
+  français, rafraîchie toutes les 60 s) et `status.json`, à partir de la base SQLite
+  (repli sur `latest.json`).
+- Page : les 5 indicateurs du sujet en tête, envoi au centre, hôtes et ports avec zone de
+  recherche, 10 dernières collectes, latence moyenne sur 24 h, `report_id` et SHA-256.
+  Alerte « données anciennes » au-delà de 2 × l'intervalle de collecte.
+- Sécurité : tout est échappé (`html.escape`), politique CSP stricte (empreintes du style et
+  du script intégrés), aucune ressource externe, aucun secret dans `www/`.
+- Commandes pour les techniciens (groupe `seahawks-view`, lecture seule de `www/`) :
+  `seahawks-status` (verdict et codes de sortie 0/1/2) et `seahawks-dashboard` (serveur
+  temporaire lié à 127.0.0.1, consulté par tunnel SSH).
+- Une erreur de génération est journalisée (`dashboard_error`) sans arrêter la collecte.
+
+## 0.3.0 — 10/12/2026
+
+Base de données SQLite locale (H-17), demandée par l'encadrant.
+
+- H-17 : chaque collecte conforme est enregistrée dans `/opt/seahawks/data/harvester.sqlite3`
+  (tables `collections`, `hosts`, `open_ports`), **en plus** des fichiers JSON, qui restent
+  le format d'échange du contrat. Contrat inchangé.
+- L'état d'envoi au Nester (`en_attente`, `envoye`, `doublon`, `refuse`) est mis à jour par
+  `sender.py`.
+- Requêtes paramétrées, une transaction par collecte, tables STRICT, clés étrangères et
+  contraintes CHECK reprises du schéma du contrat ; base en 640 dans un dossier 750.
+- Import de l'historique existant à la création, puis rattrapage automatique des rapports
+  manquants (après une panne de la base).
+- Une erreur de la base est journalisée (`database_error`) sans arrêter la collecte ni l'envoi.
+- Consultation en lecture seule : `python database.py` affiche le résumé de la base.
+
 ## 0.2.0 — 08/12/2026
 
 Première version fonctionnelle de bout en bout : collecte, rapport, envoi, journaux.
