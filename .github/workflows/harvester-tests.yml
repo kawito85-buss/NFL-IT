@@ -40,3 +40,6 @@ jobs:
 
       - name: Tests unitaires
         run: python -m unittest discover -s harvester/tests -v
+
+      - name: Vérification des scripts shell (shellcheck)
+        run: shellcheck -S warning harvester/install/install-harvester.sh harvester/bin/seahawks-collect harvester/bin/seahawks-dashboard

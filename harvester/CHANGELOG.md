@@ -23,6 +23,18 @@ Le fichier `VERSION` contient le numéro et la date de la version, en UTC :
 
 ---
 
+## 0.6.0 — 11/12/2026
+
+Installation reproductible (H-15) et tests (H-16).
+
+- `install/install-harvester.sh` : installe une sonde complète sur une Debian 13 neuve, ou met à
+  jour une sonde existante (`--branch`). Idempotent. Compte `seahawks` sans fichiers par défaut,
+  arborescence et droits, code par `git`, environnement Python, `.env` créé s'il manque (jamais
+  écrasé), commandes des techniciens, règle sudo vérifiée par `visudo`, service et minuteur
+  systemd (intervalle repris du `.env`), ping non privilégié, LLMNR désactivé. Le minuteur ne
+  démarre que si la configuration est valide. Le token n'est jamais demandé en argument.
+- `tests/` (H-16) : 71 tests unitaires sans réseau, lancés par GitHub Actions.
+
 ## 0.5.0 — 11/12/2026
 
 Planification des collectes et rétention (H-14).

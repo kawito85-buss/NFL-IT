@@ -7,7 +7,7 @@ module qu'elle valide. Une ligne qui échoue indique le module à examiner.
 - Compte d'administration : `agiannetto` (sudo). Compte de test technicien : `technicien`
   (groupe `seahawks-view`, sans mot de passe, utilisé uniquement avec `sudo -u`).
 - Ne lancer la sonde que sur le réseau autorisé du lab (`172.16.160.0/24`).
-- Version de référence : **0.5.0** (H-14).
+- Version de référence : **0.6.0** (H-15).
 
 ## 0. Tests automatiques (sur un poste de développement ou dans GitHub Actions)
 
@@ -16,10 +16,11 @@ module qu'elle valide. Une ligne qui échoue indique le module à examiner.
 | 0.1 | `python -m unittest discover -s harvester/tests -v` | `OK` (71 tests), sans réseau ni droits root |
 | 0.2 | Onglet « Checks » de la pull request | ✅ « Tests Harvester » |
 
-## 1. Installation et droits (H-01, H-02, H-13, H-10, H-17)
+## 1. Installation et droits (H-15, H-01, H-02, H-13, H-10, H-17)
 
 | # | Commande | Attendu |
 |---|---|---|
+| 1.0 | `sudo bash install-harvester.sh --branch <branche>` (deux fois de suite) | `[12/12]` puis « Installation terminée », code `0` les deux fois (code `3` tant que le `.env` est incomplet) |
 | 1.1 | `id seahawks` | compte système (uid < 1000), groupe `seahawks` |
 | 1.2 | `getent passwd seahawks` | shell `/usr/sbin/nologin` |
 | 1.3 | `sudo ls -la /opt/seahawks` | `drwx--x---` groupe `seahawks-view` ; `app config data logs reports` en `drwxr-x--- seahawks seahawks` ; `www` en `drwxr-s--- seahawks seahawks-view` |
@@ -33,7 +34,7 @@ module qu'elle valide. Une ligne qui échoue indique le module à examiner.
 | # | Commande | Attendu |
 |---|---|---|
 | 2.1 | `sudo -u seahawks -H /opt/seahawks/app/.venv/bin/python /opt/seahawks/app/NFL-IT/harvester/src/config.py` | « Configuration valide », token absent de l'affichage |
-| 2.2 | `cat /opt/seahawks/app/NFL-IT/harvester/VERSION` | `0.5.0 2026-12-11T15:50Z` (numéro X.Y.Z + date UTC) |
+| 2.2 | `cat /opt/seahawks/app/NFL-IT/harvester/VERSION` | `0.6.0 2026-12-11T18:30Z` (numéro X.Y.Z + date UTC) |
 
 ## 3. Collecte complète (H-04 à H-07, H-09, H-11, H-17, H-10)
 
