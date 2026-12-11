@@ -53,6 +53,7 @@ class Config:
     nester_token: str = field(repr=False)  # jamais affiché, jamais journalisé
     ca_bundle: Path | None = None
     base_dir: Path = Path("/opt/seahawks")
+    retention_days: int = 30  # H-14 : durée de conservation de l'historique local
 
     @property
     def reports_dir(self) -> Path:
@@ -133,6 +134,14 @@ def _integer(values: dict[str, str], key: str, minimum: int, maximum: int) -> in
     if not minimum <= number <= maximum:
         raise ConfigError(f"{key} doit être compris entre {minimum} et {maximum} (reçu : {number})")
     return number
+
+
+def _optional_integer(values: dict[str, str], key: str, default: int,
+                      minimum: int, maximum: int) -> int:
+    """Paramètre facultatif : valeur par défaut s'il est absent ou vide, sinon validé."""
+    if not values.get(key):
+        return default
+    return _integer(values, key, minimum, maximum)
 
 
 def _probe_id(values: dict[str, str]) -> str:
@@ -221,6 +230,7 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
         nester_token=_nester_token(values),
         ca_bundle=_ca_bundle(values),
         base_dir=Path(values.get("SEAHAWKS_BASE_DIR") or "/opt/seahawks"),
+        retention_days=_optional_integer(values, "SEAHAWKS_RETENTION_DAYS", 30, 1, 365),
     )
 
 

@@ -23,6 +23,22 @@ Le fichier `VERSION` contient le numéro et la date de la version, en UTC :
 
 ---
 
+## 0.5.0 — 11/12/2026
+
+Planification des collectes et rétention (H-14).
+
+- Service `seahawks-harvester.service` (une collecte, puis arrêt) et minuteur
+  `seahawks-harvester.timer` : première collecte 2 min après le démarrage, puis toutes les
+  15 min (contrat, section 7). Pas de collectes simultanées.
+- Service durci : compte seahawks, aucune capacité, `NoNewPrivileges`, système en lecture seule
+  sauf `reports/`, `logs/`, `data/` et `www/`, `/tmp` privé.
+- Commande `seahawks-collect` : collecte à la demande pour le groupe `seahawks-view`, autorisée
+  par une règle sudo limitée au seul démarrage du service, puis verdict de `seahawks-status`.
+- `retention.py` : purge de l'historique, de `rejected/` et des lignes de la base plus anciens que
+  `SEAHAWKS_RETENTION_DAYS` (facultatif, 30 jours par défaut, 1 à 365). Un rapport pas encore
+  livré au centre n'est jamais supprimé. Erreur journalisée (`retention_error`) sans arrêter la
+  collecte.
+
 ## 0.4.0 — 10/12/2026
 
 Tableau de bord local (H-10).
