@@ -1,0 +1,8 @@
+# /etc/sudoers.d/seahawks-collect — Seahawks Harvester (H-14)
+# Les membres du groupe seahawks-view peuvent lancer UNE collecte, et rien d'autre :
+# la commande est autorisée avec exactement ces arguments, sans mot de passe.
+# La collecte tourne toujours sous le compte seahawks (User= du service).
+#
+# Installation (root) : visudo -cf seahawks-collect.sudoers
+#                       install -o root -g root -m 440 seahawks-collect.sudoers /etc/sudoers.d/seahawks-collect
+%seahawks-view ALL=(root) NOPASSWD: /usr/bin/systemctl start seahawks-harvester.service
