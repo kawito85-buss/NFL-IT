@@ -1,0 +1,137 @@
+#!/usr/bin/python3
+"""seahawks-status — état de la sonde Seahawks Harvester, en une commande (H-10).
+
+Destinée aux techniciens N1/N2 (groupe seahawks-view) : affiche en français les
+5 indicateurs du tableau de bord, l'âge des données et l'envoi au centre, puis
+un verdict avec l'action suivante. Fonctionne sans navigateur, y compris dans la
+console de l'hyperviseur, et sans connexion au centre.
+
+Ne lit QUE /opt/seahawks/www/status.json, généré par la sonde à chaque collecte :
+aucun accès à la base, à la configuration ni au token.
+Bibliothèque standard uniquement (python3 du système).
+
+Codes de sortie (repris dans le runbook) :
+    0  OK         données récentes, scan réussi, tout est transmis au centre
+    1  ATTENTION  à vérifier : voir l'action suivante affichée
+    2  INDISPONIBLE  résultat illisible (droits, fichier absent ou abîmé)
+
+Installation (root) : install -o root -g root -m 755 seahawks-status /usr/local/bin/
+"""
+
+import argparse
+import json
+import sys
+from datetime import datetime, timezone
+
+DEFAULT_FILE = "/opt/seahawks/www/status.json"
+SCAN_LABELS = {"success": "Réussi", "partial": "Partiel", "failed": "Échec"}
+
+
+def parse_time(value):
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except (AttributeError, ValueError):
+        return None
+
+
+def fr(value, decimals=1):
+    return "—" if value is None else f"{value:.{decimals}f}".replace(".", ",")
+
+
+def fr_date(moment):
+    return moment.strftime("%d/%m/%Y %H:%M UTC") if moment else "—"
+
+
+def load(path):
+    """Renvoie (données, message d'erreur)."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return json.load(handle), None
+    except PermissionError:
+        return None, ("accès refusé à " + path + " : votre compte doit être membre du groupe "
+                      "seahawks-view (demander à l'administrateur : usermod -aG seahawks-view <compte>, "
+                      "puis se reconnecter).")
+    except FileNotFoundError:
+        return None, (path + " absent : aucun tableau de bord généré. Lancer une collecte, "
+                      "puis vérifier le journal de la sonde (événement dashboard_error).")
+    except (OSError, ValueError) as error:
+        return None, "résultat illisible (" + path + ") : " + str(error)
+
+
+def main(argv=None, now=None):
+    parser = argparse.ArgumentParser(description="État de la sonde Seahawks Harvester.")
+    parser.add_argument("--fichier", default=DEFAULT_FILE, help="résumé à lire (défaut : %(default)s)")
+    args = parser.parse_args(argv)
+    now = now or datetime.now(timezone.utc)
+
+    status, error = load(args.fichier)
+    if error:
+        print("Seahawks Harvester — état de la sonde")
+        print("Verdict : INDISPONIBLE — " + error)
+        return 2
+
+    try:
+        probe = status.get("probe") or {}
+        last = status.get("last_collection")
+        sending = status.get("sending") or {}
+        stale_after = int(status.get("stale_after_minutes") or 30)
+    except (AttributeError, TypeError, ValueError):
+        print("Verdict : INDISPONIBLE — contenu de status.json inattendu.")
+        return 2
+
+    print("Seahawks Harvester — état de la sonde")
+    print("-" * 60)
+    if not last:
+        print("Aucune collecte enregistrée pour l'instant.")
+        print("Verdict : ATTENTION — lancer une collecte, puis relancer seahawks-status.")
+        return 1
+
+    collected = parse_time(last.get("generated_at"))
+    minutes = int((now - collected).total_seconds() // 60) if collected else None
+    latency = last.get("latency") or {}
+    pending = int(sending.get("pending") or 0)
+    delivery = parse_time(sending.get("last_delivery_at"))
+
+    age = "" if minutes is None else (" (il y a moins d'une minute)" if minutes < 1 else f" (il y a {minutes} min)")
+    print(f"Sonde              : {probe.get('hostname', '—')} — {probe.get('ip', '—')} ({probe.get('probe_id', '—')})")
+    print(f"Version            : {probe.get('version', '—')}")
+    print(f"Dernière collecte  : {fr_date(collected)}{age}")
+    scan = SCAN_LABELS.get(last.get("scan_status"), last.get("scan_status", "—"))
+    print(f"Dernier scan       : {scan} — {last.get('hosts_found', '—')} équipement(s) détecté(s) sur "
+          f"{last.get('network', '—')}, {last.get('open_ports_total', 0)} port(s) ouvert(s)")
+    if last.get("scan_error"):
+        print(f"                     erreur : {last['scan_error']}")
+    if latency.get("avg_ms") is None:
+        print(f"Latence WAN        : aucune réponse de {latency.get('target', '—')}")
+    else:
+        print(f"Latence WAN        : {fr(latency['avg_ms'])} ms en moyenne vers {latency.get('target', '—')} "
+              f"(perte {fr(latency.get('loss_pct'), 0)} %)")
+    print(f"Envoi au centre    : {pending} rapport(s) en attente ; dernière livraison : {fr_date(delivery)}")
+    print(f"Rapport            : {last.get('report_id', '—')} (SHA-256 {str(last.get('sha256', ''))[:16]}…)")
+    if status.get("source") != "base":
+        print("Remarque           : base locale indisponible, dernière mesure seule (latest.json).")
+    print("-" * 60)
+
+    problems = []
+    if minutes is None or minutes > stale_after:
+        problems.append(f"données anciennes (aucune collecte depuis plus de {stale_after} min) : "
+                        "vérifier que la sonde est allumée et que la collecte planifiée fonctionne")
+    if last.get("scan_status") != "success":
+        problems.append("scan incomplet ou en échec : consulter le journal de la sonde (scan_finished)")
+    if latency.get("avg_ms") is None:
+        problems.append("aucune réponse à la mesure de latence : vérifier l'accès Internet du site")
+    if pending > 0:
+        problems.append(f"{pending} rapport(s) pas encore reçu(s) par le centre : ils repartiront seuls ; "
+                        "si le nombre augmente, vérifier la connexion au centre (journal : send_stopped)")
+
+    if not problems:
+        print("Verdict : OK — la sonde fonctionne et le centre a reçu tous les rapports.")
+        return 0
+    print("Verdict : ATTENTION")
+    for number, problem in enumerate(problems, start=1):
+        print(f"  {number}. {problem}")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
