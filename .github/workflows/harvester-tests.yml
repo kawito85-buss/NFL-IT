@@ -1,0 +1,45 @@
+# Tests automatiques du Harvester (H-16)
+# À chaque push et à chaque pull request qui touche la sonde ou le contrat, GitHub lance
+# les tests unitaires et affiche le résultat (✅ ou ❌) dans la PR.
+# Aucun vrai scan ni ping : nmap et icmplib sont simulés, tout reste sur 127.0.0.1.
+# Ne concerne que le Harvester : le Nester n'est pas touché.
+
+name: Tests Harvester
+
+on:
+  push:
+    paths:
+      - "harvester/**"
+      - "contrat/**"
+      - ".github/workflows/harvester-tests.yml"
+  pull_request:
+    paths:
+      - "harvester/**"
+      - "contrat/**"
+      - ".github/workflows/harvester-tests.yml"
+
+# Droits minimaux : le workflow lit le dépôt, il ne peut rien y écrire.
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"   # version de Debian 13, comme sur la sonde
+
+      - name: Dépendances de la sonde
+        run: python -m pip install -r harvester/requirements.txt
+
+      - name: Tests unitaires
+        run: python -m unittest discover -s harvester/tests -v
+
+      - name: Vérification des scripts shell (shellcheck)
+        run: shellcheck -S warning harvester/install/install-harvester.sh harvester/bin/seahawks-collect harvester/bin/seahawks-dashboard

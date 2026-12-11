@@ -1,0 +1,17 @@
+# Seahawks Harvester — planification des collectes (H-14)
+# Première collecte 2 minutes après le démarrage, puis 15 minutes après le début de la
+# précédente. Une collecte lancée à la main (seahawks-collect) relance ce décompte.
+# L'intervalle doit rester égal à SEAHAWKS_INTERVAL_MINUTES du .env (contrat, section 7 :
+# le Nester déclare la sonde déconnectée après 2 × cet intervalle sans rapport).
+
+[Unit]
+Description=Seahawks Harvester : collecte toutes les 15 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=15min
+AccuracySec=30s
+Unit=seahawks-harvester.service
+
+[Install]
+WantedBy=timers.target

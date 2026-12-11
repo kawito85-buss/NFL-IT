@@ -1,0 +1,31 @@
+#!/bin/sh
+# seahawks-collect — lance une collecte maintenant, puis affiche l'état de la sonde (H-14).
+#
+# Pour les techniciens N1/N2 (groupe seahawks-view). Une règle sudo limitée
+# (/etc/sudoers.d/seahawks-collect) les autorise à démarrer uniquement le service de
+# collecte ; la collecte elle-même tourne sous le compte seahawks.
+#
+# Codes de sortie : ceux de seahawks-status (0 OK, 1 attention, 2 indisponible),
+# au moins 1 si la collecte a signalé un problème.
+# Installation (root) : install -o root -g root -m 755 seahawks-collect /usr/local/bin/
+
+set -u
+
+echo "Collecte en cours (environ une minute)..."
+if sudo -n /usr/bin/systemctl start seahawks-harvester.service; then
+    started=0
+    echo "Collecte terminée."
+else
+    started=$?
+    echo "La collecte n'a pas abouti (code $started)." >&2
+    echo "Si le message parle de sudo ou de mot de passe : votre compte doit être membre du groupe seahawks-view." >&2
+    echo "Sinon : prévenir le support N2 (journal de la sonde : /opt/seahawks/logs/harvester.log)." >&2
+fi
+echo
+
+/usr/local/bin/seahawks-status
+status=$?
+if [ "$started" -ne 0 ] && [ "$status" -eq 0 ]; then
+    status=1
+fi
+exit "$status"
