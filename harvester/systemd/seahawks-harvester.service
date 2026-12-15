@@ -1,0 +1,48 @@
+# Seahawks Harvester — une collecte (H-14)
+# Scan du réseau, mesure de latence, rapport JSON, base SQLite, envoi au Nester,
+# rétention et tableau de bord : tout est fait par report.py, puis le service s'arrête.
+# Lancé toutes les 15 minutes par seahawks-harvester.timer, ou à la demande
+# par la commande seahawks-collect.
+#
+# Installation (root) :
+#   install -o root -g root -m 644 seahawks-harvester.service seahawks-harvester.timer /etc/systemd/system/
+#   systemctl daemon-reload && systemctl enable --now seahawks-harvester.timer
+
+[Unit]
+Description=Seahawks Harvester : collecte (scan, latence, rapport, envoi)
+Documentation=https://github.com/kawito85-buss/NFL-IT
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=seahawks
+Group=seahawks
+UMask=0027
+WorkingDirectory=/opt/seahawks
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/seahawks/app/.venv/bin/python /opt/seahawks/app/NFL-IT/harvester/src/report.py
+TimeoutStartSec=10min
+
+# Durcissement : le service ne peut écrire QUE dans les 4 dossiers de données,
+# n'a aucun privilège ni capacité, et ne voit ni /home, ni /root, ni les autres /tmp.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ReadWritePaths=/opt/seahawks/reports /opt/seahawks/logs /opt/seahawks/data /opt/seahawks/www
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK

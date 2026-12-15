@@ -1,0 +1,43 @@
+#!/bin/sh
+# seahawks-dashboard — ouvre temporairement le tableau de bord local (H-10).
+#
+# Lance un petit serveur web lié à 127.0.0.1 (jamais visible sur le réseau) qui ne
+# sert que /opt/seahawks/www. On le consulte depuis son PC par un tunnel SSH chiffré.
+# Le serveur tourne sous le compte du technicien (groupe seahawks-view), seulement
+# pendant la consultation : Ctrl+C l'arrête.
+#
+# Usage : seahawks-dashboard [port]      (port par défaut : 8080)
+# Installation (root) : install -o root -g root -m 755 seahawks-dashboard /usr/local/bin/
+
+set -eu
+
+WWW=/opt/seahawks/www
+PORT="${1:-8080}"
+
+case "$PORT" in
+    ''|*[!0-9]*) echo "Port invalide : $PORT (attendu : un nombre entre 1024 et 65535)" >&2; exit 2 ;;
+esac
+if [ "$PORT" -lt 1024 ] || [ "$PORT" -gt 65535 ]; then
+    echo "Port invalide : $PORT (attendu : un nombre entre 1024 et 65535)" >&2
+    exit 2
+fi
+
+if [ ! -r "$WWW/index.html" ]; then
+    echo "Tableau de bord illisible ($WWW/index.html)." >&2
+    echo "Votre compte doit être membre du groupe seahawks-view, et une collecte doit avoir eu lieu." >&2
+    exit 2
+fi
+
+IP=$(hostname -I 2>/dev/null | awk '{print $1}')
+cat <<EOF
+Tableau de bord Seahawks disponible sur cette sonde (port $PORT, accès local uniquement).
+
+Sur votre PC, dans un AUTRE terminal, tapez :
+    ssh -L $PORT:127.0.0.1:$PORT $(id -un)@${IP:-<adresse de la sonde>}
+puis ouvrez dans votre navigateur :
+    http://localhost:$PORT
+
+Laissez cette fenêtre ouverte pendant la consultation. Ctrl+C pour arrêter.
+EOF
+
+exec python3 -m http.server "$PORT" --bind 127.0.0.1 --directory "$WWW"
