@@ -1,5 +1,6 @@
 import hashlib
 import json
+import logging
 import sqlite3
 import tempfile
 import unittest
@@ -7,6 +8,7 @@ import uuid
 from pathlib import Path
 
 from nester.src import create_app
+from nester.src.log import setup_logging, log_event
 from nester.src.services.report_repository import initialize_database
 
 
@@ -60,11 +62,18 @@ class ReportEndpointTests(unittest.TestCase):
                 / "report.schema.json",
                 "DATABASE_PATH": storage / "nester.sqlite3",
                 "REPORTS_DIRECTORY": storage / "reports",
+                "LOGS_DIRECTORY": storage / "logs",
             }
         )
         self.client = app.test_client()
         self.database_path = storage / "nester.sqlite3"
         self.reports_directory = storage / "reports"
+
+    def tearDown(self) -> None:
+        logger = logging.getLogger("nester")
+        for handler in list(logger.handlers):
+            handler.close()
+            logger.removeHandler(handler)
 
     def post_report(
         self,
@@ -80,6 +89,34 @@ class ReportEndpointTests(unittest.TestCase):
             "X-Report-SHA256": digest or hashlib.sha256(body).hexdigest(),
         }
         return self.client.post("/api/v1/reports", data=body, headers=headers)
+
+    def test_structured_log_is_valid_json_and_has_no_token(self) -> None:
+        log_directory = Path(self.temporary_directory.name) / "logs"
+        logger = setup_logging(log_directory)
+        log_event(
+            logger,
+            logging.INFO,
+            "report_accepted",
+            "Rapport accepté.",
+            probe_id=PROBE_ID,
+            report_id="3a731b10-3bf8-4bd0-9da2-dfd7ff7c9401",
+        )
+        for handler in logger.handlers:
+            handler.flush()
+
+        log_lines = (log_directory / "nester.log").read_text(
+            encoding="utf-8"
+        ).splitlines()
+        entry = json.loads(log_lines[-1])
+        self.assertEqual(entry["event"], "report_accepted")
+        self.assertEqual(entry["probe_id"], PROBE_ID)
+        self.assertIn("time", entry)
+        self.assertNotIn(TOKEN, (log_directory / "nester.log").read_text(
+            encoding="utf-8"
+        ))
+        for handler in list(logger.handlers):
+            handler.close()
+            logger.removeHandler(handler)
 
     def test_accepts_and_persists_report_and_last_contact(self) -> None:
         report = make_report()
@@ -147,6 +184,42 @@ class ReportEndpointTests(unittest.TestCase):
         self.assertIn(b"0.1.0", response.data)
         self.assertIn(b"En ligne", response.data)
 
+    def test_probe_detail_reads_latest_accepted_report(self) -> None:
+        self.post_report(make_report())
+
+        response = self.client.get(f"/probes/{PROBE_ID}")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Dernier rapport".encode("utf-8"), response.data)
+        self.assertIn(b"harvester-sea-01", response.data)
+        self.assertIn(b"10.5 ms", response.data)
+
+        api_response = self.client.get(
+            f"/api/v1/probes/{PROBE_ID}/latest-report"
+        )
+        self.assertEqual(api_response.status_code, 200)
+        self.assertEqual(
+            api_response.get_json()["report"]["probe"]["probe_id"],
+            PROBE_ID,
+        )
+
+    def test_probe_detail_returns_404_for_unknown_probe(self) -> None:
+        response = self.client.get("/probes/unknown-probe")
+
+        self.assertEqual(response.status_code, 404)
+        self.assertIn("Sonde inconnue".encode("utf-8"), response.data)
+
+    def test_latest_report_api_returns_404_before_first_report(self) -> None:
+        response = self.client.get(
+            f"/api/v1/probes/{PROBE_ID}/latest-report"
+        )
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(
+            response.get_json()["error"],
+            "Aucun rapport accepté.",
+        )
+
     def test_lists_configured_probe_that_has_never_contacted_nester(self) -> None:
         self.client.application.config["TOKEN_HASHES"]["harvester-sea-02"] = (
             hashlib.sha256(b"another-test-token").hexdigest()
@@ -211,6 +284,23 @@ class ReportEndpointTests(unittest.TestCase):
         self.assertEqual(response.status_code, 401)
         self.assertEqual(response.get_json()["status"], "rejected")
 
+    def test_missing_authorization_returns_401(self) -> None:
+        report = make_report()
+        body = json.dumps(report, separators=(",", ":")).encode("utf-8")
+
+        response = self.client.post(
+            "/api/v1/reports",
+            data=body,
+            headers={
+                "Content-Type": "application/json",
+                "X-Report-SHA256": hashlib.sha256(body).hexdigest(),
+            },
+        )
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.get_json()["status"], "rejected")
+        self.assertIsNone(response.get_json()["report_id"])
+
     def test_invalid_schema_returns_400(self) -> None:
         report = make_report()
         del report["probe"]["hostname"]
@@ -252,6 +342,52 @@ class ReportEndpointTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.get_json()["status"], "rejected")
+
+    def test_missing_digest_returns_400(self) -> None:
+        report = make_report()
+        body = json.dumps(report, separators=(",", ":")).encode("utf-8")
+
+        response = self.client.post(
+            "/api/v1/reports",
+            data=body,
+            headers={
+                "Authorization": f"Bearer {TOKEN}",
+                "Content-Type": "application/json",
+            },
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.get_json()["status"], "rejected")
+
+    def test_silent_probe_is_reported_disconnected_in_api_and_dashboard(self) -> None:
+        self.client.application.config["TOKEN_HASHES"]["harvester-sea-02"] = (
+            hashlib.sha256(b"silent-probe-token").hexdigest()
+        )
+
+        api_response = self.client.get("/api/v1/probes")
+        probes = {
+            probe["probe_id"]: probe
+            for probe in api_response.get_json()["probes"]
+        }
+        self.assertEqual(probes["harvester-sea-02"]["status"], "disconnected")
+        self.assertIsNone(probes["harvester-sea-02"]["last_contact"])
+
+        dashboard = self.client.get("/")
+        self.assertEqual(dashboard.status_code, 200)
+        self.assertIn(b"harvester-sea-02", dashboard.data)
+        self.assertIn(b"Hors ligne", dashboard.data)
+
+    def test_systemd_service_runs_non_root_with_gunicorn_hardening(self) -> None:
+        service = (
+            REPOSITORY_ROOT / "nester" / "config" / "nester.service"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn("User=nester", service)
+        self.assertIn("Group=nester", service)
+        self.assertIn("gunicorn", service)
+        self.assertIn("NoNewPrivileges=true", service)
+        self.assertIn("ProtectSystem=strict", service)
+        self.assertIn("EnvironmentFile=", service)
 
     def test_oversized_report_returns_json_413(self) -> None:
         body = b" " * 1_000_001

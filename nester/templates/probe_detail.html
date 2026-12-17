@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <title>{{ probe.hostname or probe.probe_id }} | Détail sonde</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='probes.css') }}">
+    <script defer src="{{ url_for('static', filename='probes.js') }}"></script>
+</head>
+<body>
+    <main class="dashboard detail-dashboard">
+        <header class="page-header">
+            <div>
+                <p class="eyebrow">SUPERVISION / NESTER / SONDE</p>
+                <h1>{{ probe.hostname or probe.probe_id }}</h1>
+                <p class="page-description">{{ probe.probe_id }}</p>
+            </div>
+            <a class="back-button" href="{{ url_for('reports.dashboard') }}">← Retour aux sondes</a>
+        </header>
+
+        <section class="summary-grid detail-summary" aria-label="Informations de la sonde">
+            <article class="summary-card">
+                <span class="summary-label">État</span>
+                {% if probe.status == "connected" %}
+                <strong class="online-value detail-status">En ligne</strong>
+                {% else %}
+                <strong class="offline-value detail-status">Hors ligne</strong>
+                {% endif %}
+            </article>
+            <article class="summary-card">
+                <span class="summary-label">Adresse IP</span>
+                <strong class="detail-value">{{ probe.ip or "—" }}</strong>
+            </article>
+            <article class="summary-card">
+                <span class="summary-label">Version</span>
+                <strong class="detail-value">{{ probe.version or "—" }}</strong>
+            </article>
+        </section>
+
+        <section class="probe-panel detail-panel" aria-labelledby="latest-report-title">
+            <div class="panel-heading">
+                <div>
+                    <h2 id="latest-report-title">Dernier rapport accepté</h2>
+                    <p>Lecture directe du rapport enregistré dans Nester.</p>
+                </div>
+                {% if report %}
+                <span class="status-badge status-online">Rapport disponible</span>
+                {% else %}
+                <span class="status-badge status-offline">Aucun rapport</span>
+                {% endif %}
+            </div>
+
+            {% if report %}
+            <div class="detail-grid">
+                <article class="detail-section">
+                    <h3>Identité</h3>
+                    <dl>
+                        <div><dt>Report ID</dt><dd>{{ report.report_id }}</dd></div>
+                        <div><dt>Généré le</dt><dd><time class="local-date" datetime="{{ report.generated_at }}">{{ report.generated_at }}</time></dd></div>
+                        <div><dt>Nom d’hôte</dt><dd>{{ report.probe.hostname }}</dd></div>
+                        <div><dt>IP</dt><dd>{{ report.probe.ip }}</dd></div>
+                        <div><dt>Version</dt><dd>{{ report.probe.version }}</dd></div>
+                    </dl>
+                </article>
+
+                <article class="detail-section">
+                    <h3>Dernier scan</h3>
+                    <dl>
+                        <div><dt>Résultat</dt><dd><span class="scan-status scan-{{ report.scan.status }}">{{ report.scan.status }}</span></dd></div>
+                        <div><dt>Réseau</dt><dd>{{ report.scan.network }}</dd></div>
+                        <div><dt>Début</dt><dd><time class="local-date" datetime="{{ report.scan.started_at }}">{{ report.scan.started_at }}</time></dd></div>
+                        <div><dt>Durée</dt><dd>{{ report.scan.duration_s }} s</dd></div>
+                        <div><dt>Équipements</dt><dd>{{ report.scan.hosts_found }}</dd></div>
+                    </dl>
+                </article>
+
+                <article class="detail-section detail-section-wide">
+                    <h3>Latence WAN</h3>
+                    <dl class="metric-grid">
+                        <div><dt>Cible</dt><dd>{{ report.wan_latency.target }}</dd></div>
+                        <div><dt>Moyenne</dt><dd>{% if report.wan_latency.avg_ms is not none %}{{ report.wan_latency.avg_ms }} ms{% else %}—{% endif %}</dd></div>
+                        <div><dt>Minimum</dt><dd>{% if report.wan_latency.min_ms is not none %}{{ report.wan_latency.min_ms }} ms{% else %}—{% endif %}</dd></div>
+                        <div><dt>Maximum</dt><dd>{% if report.wan_latency.max_ms is not none %}{{ report.wan_latency.max_ms }} ms{% else %}—{% endif %}</dd></div>
+                        <div><dt>Échantillons</dt><dd>{{ report.wan_latency.samples }}</dd></div>
+                        <div><dt>Perte</dt><dd>{{ report.wan_latency.loss_pct }} %</dd></div>
+                    </dl>
+                </article>
+            </div>
+            {% else %}
+            <p class="empty-state">Cette sonde n’a pas encore envoyé de rapport accepté.</p>
+            {% endif %}
+        </section>
+    </main>
+</body>
+</html>

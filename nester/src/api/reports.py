@@ -10,9 +10,10 @@ from typing import Any
 from flask import Blueprint, current_app, g, jsonify, render_template, request
 from jsonschema.exceptions import ValidationError
 
-from nester.src.services.report_repository import store_report
+from nester.src.services.report_repository import read_latest_report, store_report
 from nester.src.services.probe_repository import list_probes
 from nester.src.services.probe_status import get_probe_status
+from nester.src.log import log_event
 
 
 logger = logging.getLogger(__name__)
@@ -36,11 +37,14 @@ def _response(
 
 
 def _log_rejection(probe_id: str | None, report_id: str | None, reason: str) -> None:
-    logger.warning(
-        "report_rejected probe_id=%s report_id=%s reason=%s",
-        probe_id,
-        report_id,
-        reason,
+    log_event(
+        logger,
+        logging.WARNING,
+        "report_rejected",
+        "Rapport rejeté.",
+        probe_id=probe_id,
+        report_id=report_id,
+        reason=reason,
     )
 
 
@@ -89,6 +93,51 @@ def get_probes():
     for probe in probes:
         probe["status"] = get_probe_status(probe["last_contact"])
     return jsonify(probes=probes)
+
+
+@reports_blueprint.get("/probes/<probe_id>")
+def probe_detail(probe_id: str):
+    configured_probe_ids = list(current_app.config["TOKEN_HASHES"])
+    if probe_id not in configured_probe_ids:
+        return render_template("not_found.html", message="Sonde inconnue."), 404
+
+    probes = list_probes(
+        Path(current_app.config["DATABASE_PATH"]),
+        configured_probe_ids,
+    )
+    probe = next(
+        (item for item in probes if item["probe_id"] == probe_id),
+        None,
+    )
+    if probe is None:
+        return render_template("not_found.html", message="Sonde inconnue."), 404
+
+    probe["status"] = get_probe_status(probe["last_contact"])
+    latest_report = read_latest_report(
+        Path(current_app.config["DATABASE_PATH"]),
+        Path(current_app.config["REPORTS_DIRECTORY"]),
+        probe_id,
+    )
+    return render_template(
+        "probe_detail.html",
+        probe=probe,
+        report=latest_report,
+    )
+
+
+@reports_blueprint.get("/api/v1/probes/<probe_id>/latest-report")
+def get_latest_report(probe_id: str):
+    if probe_id not in current_app.config["TOKEN_HASHES"]:
+        return jsonify(status="rejected", error="Sonde inconnue.", report=None), 404
+
+    latest_report = read_latest_report(
+        Path(current_app.config["DATABASE_PATH"]),
+        Path(current_app.config["REPORTS_DIRECTORY"]),
+        probe_id,
+    )
+    if latest_report is None:
+        return jsonify(status="rejected", error="Aucun rapport accepté.", report=None), 404
+    return jsonify(status="accepted", report=latest_report)
 
 
 @reports_blueprint.post("/api/v1/reports")
@@ -184,8 +233,22 @@ def receive_report():
         raw_report,
     )
     if not created:
-        logger.info("report_duplicate probe_id=%s report_id=%s", probe_id, report_id)
+        log_event(
+            logger,
+            logging.INFO,
+            "report_duplicate",
+            "Rapport déjà reçu.",
+            probe_id=probe_id,
+            report_id=report_id,
+        )
         return _response(409, "duplicate", report_id)
 
-    logger.info("report_accepted probe_id=%s report_id=%s", probe_id, report_id)
+    log_event(
+        logger,
+        logging.INFO,
+        "report_accepted",
+        "Rapport accepté et enregistré.",
+        probe_id=probe_id,
+        report_id=report_id,
+    )
     return _response(201, "accepted", report_id)

@@ -1,3 +1,4 @@
+import json
 import os
 import sqlite3
 import uuid
@@ -111,3 +112,34 @@ def store_report(
         raise
     finally:
         connection.close()
+
+
+def read_latest_report(
+    database_path: Path,
+    reports_directory: Path,
+    probe_id: str,
+) -> dict | None:
+    connection = sqlite3.connect(str(database_path), timeout=10)
+    try:
+        row = connection.execute(
+            """
+            SELECT report_id
+            FROM reports
+            WHERE probe_id = ?
+            ORDER BY received_at DESC
+            LIMIT 1
+            """,
+            (probe_id,),
+        ).fetchone()
+    finally:
+        connection.close()
+
+    if row is None:
+        return None
+
+    report_path = reports_directory / f"{row[0]}.json"
+    try:
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    return report if isinstance(report, dict) else None

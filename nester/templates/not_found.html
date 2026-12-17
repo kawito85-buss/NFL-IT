@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Introuvable | Seahawks</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='probes.css') }}">
+</head>
+<body>
+    <main class="dashboard detail-dashboard">
+        <section class="probe-panel">
+            <p class="empty-state">{{ message }}</p>
+            <p class="empty-state"><a class="probe-link" href="{{ url_for('reports.dashboard') }}">Retour aux sondes</a></p>
+        </section>
+    </main>
+</body>
+</html>

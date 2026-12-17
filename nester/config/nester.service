@@ -1,0 +1,26 @@
+[Unit]
+Description=Nester Seahawks
+After=network.target
+
+[Service]
+Type=simple
+User=nester
+Group=nester
+WorkingDirectory=/opt/seahawks/NFL-IT
+EnvironmentFile=-/opt/seahawks/config/nester.env
+ExecStart=/opt/seahawks/app/.venv/bin/gunicorn --chdir /opt/seahawks/NFL-IT --bind 127.0.0.1:5000 --workers 2 --timeout 30 nester.run:app
+Restart=on-failure
+RestartSec=5
+UMask=0027
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/opt/seahawks/NFL-IT/nester/storage /opt/seahawks/NFL-IT/nester/logs
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictSUIDSGID=true
+CapabilityBoundingSet=
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

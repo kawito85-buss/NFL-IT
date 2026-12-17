@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import re
 from pathlib import Path
@@ -9,6 +10,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 from werkzeug.exceptions import InternalServerError, RequestEntityTooLarge
 
 from nester.src.api.reports import reports_blueprint
+from nester.src.log import log_event, setup_logging
 from nester.src.services.report_repository import initialize_database
 
 
@@ -61,6 +63,7 @@ def create_app(config: dict[str, Any] | None = None) -> Flask:
         REPORT_SCHEMA_PATH=REPOSITORY_ROOT / "contrat" / "report.schema.json",
         DATABASE_PATH=nester_root / "storage" / "nester.sqlite3",
         REPORTS_DIRECTORY=nester_root / "storage" / "reports",
+        LOGS_DIRECTORY=nester_root / "logs",
     )
     if config is not None:
         app.config.update(config)
@@ -78,6 +81,7 @@ def create_app(config: dict[str, Any] | None = None) -> Flask:
     )
 
     initialize_database(Path(app.config["DATABASE_PATH"]))
+    setup_logging(Path(app.config["LOGS_DIRECTORY"]))
     app.register_blueprint(reports_blueprint)
 
     @app.errorhandler(RequestEntityTooLarge)
@@ -85,10 +89,14 @@ def create_app(config: dict[str, Any] | None = None) -> Flask:
         del error
         probe_id = getattr(g, "authenticated_probe_id", None)
         report_id = getattr(g, "report_id", None)
-        app.logger.warning(
-            "report_rejected probe_id=%s report_id=%s reason=size_limit",
-            probe_id,
-            report_id,
+        log_event(
+            app.logger,
+            logging.WARNING,
+            "report_rejected",
+            "Rapport rejeté.",
+            probe_id=probe_id,
+            report_id=report_id,
+            reason="size_limit",
         )
         return (
             jsonify(
@@ -104,15 +112,13 @@ def create_app(config: dict[str, Any] | None = None) -> Flask:
         probe_id = getattr(g, "authenticated_probe_id", None)
         report_id = getattr(g, "report_id", None)
         if error.original_exception is not None:
-            app.logger.error(
-                "report_processing_failed probe_id=%s report_id=%s",
-                probe_id,
-                report_id,
-                exc_info=(
-                    type(error.original_exception),
-                    error.original_exception,
-                    error.original_exception.__traceback__,
-                ),
+            log_event(
+                app.logger,
+                logging.ERROR,
+                "report_processing_failed",
+                "Erreur interne lors du traitement du rapport.",
+                probe_id=probe_id,
+                report_id=report_id,
             )
         return (
             jsonify(
