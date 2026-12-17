@@ -6,7 +6,7 @@
 - Ajout de la journalisation JSON côté Nester, avec rotation des fichiers.
 - Préparation de la configuration Nginx, du service systemd non-root et de Gunicorn.
 - Ajout de tests pour la réception, les rejets, les sondes muettes et le service systemd.
-- Ajout de la prise en charge de plusieurs empreintes SHA-256 par sonde pour permettre une rotation de token sans période d’indisponibilité.
+- Ajout dans le dépôt de la prise en charge de plusieurs empreintes SHA-256 par sonde pour permettre une rotation de token sans période d’indisponibilité. **Cette version n’est pas encore déployée dans `/opt/nester/app`.**
 
 Fichiers concernés :
 
@@ -54,11 +54,11 @@ Le token affiché est configuré en clair côté Harvester. Côté Nester, ajout
 sudo systemctl restart nester
 ```
 
-Pour révoquer un token, retirer l’entrée correspondante de `NESTER_TOKEN_HASHES` sans effacer celles des autres sondes, retirer le token en clair de la configuration Harvester, puis redémarrer les services concernés. Pour une rotation, générer un nouveau token/hash et remplacer les deux valeurs de façon coordonnée.
+Pour révoquer un token, retirer l’entrée correspondante de `NESTER_TOKEN_HASHES` sans effacer celles des autres sondes, retirer le token en clair de la configuration Harvester, puis redémarrer les services concernés.
 
 Le token est affiché localement : le transmettre uniquement par message privé, jamais comme argument de commande ni dans un dépôt, puis effacer l’affichage du terminal avec `clear`. Le fichier Nester `/opt/seahawks/config/nester.env` contient les empreintes, pas le token. Droits recommandés : propriétaire `root`, groupe `nester`, mode `0640` (`sudo chown root:nester ...` puis `sudo chmod 0640 ...`).
 
-**Rotation sans coupure :** ajouter le nouveau hash tout en conservant l’ancien, sous forme de liste, par exemple `{"harvester-sea-01":["<ancien-hash>","<nouveau-hash>"]}` ; redémarrer Nester ; remplacer le token dans la configuration de la sonde ; vérifier qu’un rapport est accepté ; enfin retirer l’ancien hash et redémarrer Nester. Le support de cette liste est implémenté et testé localement ; il reste à déployer cette version dans `/opt/nester/app` avant d’utiliser cette procédure en production.
+**Rotation sans coupure — disponible après déploiement uniquement :** la version actuelle du dépôt accepte l’ancien et le nouveau hash sous forme de liste, par exemple `{"harvester-sea-01":["<ancien-hash>","<nouveau-hash>"]}`. Procédure : ajouter le nouveau hash en gardant l’ancien, redémarrer Nester, remplacer le token dans la configuration Harvester, vérifier l’acceptation d’un rapport et le traitement de la file d’attente, puis supprimer l’ancien hash et redémarrer Nester. **Ne pas appliquer cette procédure à la VM tant que `/opt/nester/app` n’a pas été mis à jour avec cette version.**
 
 ## Déploiement sur la VM Nester
 
@@ -76,7 +76,7 @@ L’unité systemd de la VM se trouve dans `/etc/systemd/system/nester.service`.
 - Le premier certificat auto-signé n’était pas approuvé et ne portait pas le bon nom DNS. Une CA de test et un certificat serveur avec le SAN `nester.seahawks.lab` ont été générés ; la CA publique a été transférée et son empreinte vérifiée avec le collègue.
 - Nginx renvoyait initialement 502 car son upstream visait le port 5000 alors que Gunicorn écoutait sur 8000. La configuration a été corrigée, puis le test HTTPS a répondu 200.
 - Le premier redémarrage systemd a échoué car les chemins vers Gunicorn et `nester/logs` étaient inexistants. L’unité a ensuite été alignée sur `/opt/nester/app` et le service est actif.
-- Captures à produire pour la soutenance : tableau « État des sondes » avec `harvester-sea-01` en ligne et page `/probes/harvester-sea-01` montrant un rapport reçu (par exemple l’ID commençant par `6b87b278`, à confirmer sur la VM).
+- Captures à produire pour la soutenance : tableau « État des sondes » avec `harvester-sea-01` en ligne et page `/probes/harvester-sea-01` affichant le rapport `6b87b278-6993-4814-8b32-1ddf30046fe7`. Vérifier cet ID et son affichage sur la copie déployée avant la capture.
 
 ## Certificat TLS
 
