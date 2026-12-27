@@ -1,5 +1,10 @@
-<<<<<<< HEAD
+# Secrets : jamais dans le dépôt
 .env
-=======
-.env
->>>>>>> ac4a164a65f117755c4366877f13b241d6afe8f4
+
+# Python
+__pycache__/
+.venv/
+
+# Archive finale et documents exportés (scripts/build_release.sh)
+dist/
+livrables/
